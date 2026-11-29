@@ -143,7 +143,7 @@
         const tv = document.getElementById('tv');
         await mount(tv, 'screen.html');
         const w = tv.contentWindow;
-        w.__nicknames = { 11: 'Alice', 12: 'Bob' };
+        w.__nicknames = { 11: 'Alice', 12: 'Bob', 13: 'Dana', 14: 'Eve', 15: 'Frank' };
 
         w.__fire.connect(11);
         w.__fire.connect(12);
@@ -219,6 +219,51 @@
           'an idle phone is auto-played when the clock runs out',
           Boolean(timedOut),
           (timedOut || ['no timeout in the log']).slice(-2).join(' / ')
+        );
+
+        // A phone that was never in the lobby arrives mid-match and has to be
+        // given one of the bot seats rather than turned away.
+        w.__fire.clear();
+        w.__fire.connect(13); // Dana
+        const claimed = await waitFor(() => {
+          const s = lastState(w, 13);
+          return s && s.data.you && s.data.you.name === 'Dana' ? s : null;
+        }, 2000);
+        const seat = claimed ? claimed.data.you.seat : -1;
+        log(
+          'a new phone takes over a bot seat mid-match',
+          Boolean(claimed) && seat === 2 && /Dana/.test(rowText(w, seat)) && !/BOT/.test(rowText(w, seat)),
+          claimed
+            ? 'seat ' + (seat + 1) + ' is ' + claimed.data.you.name + ', row: ' + rowText(w, seat)
+            : 'the new phone was never seated'
+        );
+        log(
+          'the table is told who took the seat',
+          Boolean(claimed && claimed.data.pub.log.some((l) => /is now played by Dana/.test(l))),
+          claimed ? claimed.data.pub.log.slice(-1)[0] : 'no log'
+        );
+
+        // With the last bot seat filled, the next phone has nowhere to sit.
+        w.__fire.connect(14); // Eve
+        const second = await waitFor(() => {
+          const s = lastState(w, 14);
+          return s && s.data.you && s.data.you.name === 'Eve' ? s : null;
+        }, 2000);
+        log(
+          'a second new phone takes the last bot seat',
+          Boolean(second),
+          second ? 'seat ' + (second.data.you.seat + 1) + ' is ' + second.data.you.name : 'the phone was never seated'
+        );
+
+        w.__fire.connect(15); // Frank
+        const notice = await waitFor(
+          () => w.__fire.messages().find((m) => m.deviceId === 15 && m.data && m.data.t === 'notice'),
+          2000
+        );
+        log(
+          'a phone with no free seat is told the match is in progress',
+          Boolean(notice && /Match in progress/.test(notice.data.title)),
+          notice ? notice.data.title + ' — ' + notice.data.text : 'no notice'
         );
       }
 
