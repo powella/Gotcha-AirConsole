@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Gotcha harness</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        padding: 18px 20px 40px;
+        background: #0b111a;
+        color: #dfe7f2;
+        font: 14px/1.45 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+      }
+      h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: 0.04em; }
+      p.note { margin: 0 0 16px; color: #8ea2bd; font-size: 13px; }
+      .stage { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+      iframe { border: 1px solid #223048; border-radius: 10px; background: #060a10; }
+      #tv { width: 640px; height: 360px; }
+      #phone { width: 320px; height: 620px; }
+      #out {
+        margin: 18px 0 0;
+        padding: 14px 16px;
+        min-height: 120px;
+        background: #070d15;
+        border: 1px solid #223048;
+        border-radius: 10px;
+        font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre-wrap;
+      }
+      #out .pass { color: #5ce08a; }
+      #out .fail { color: #ff7b7b; }
+      #out .head { color: #8ea2bd; }
+    </style>
+  </head>
+  <body>
+    <h1>Gotcha harness</h1>
+    <p class="note">
+      Runs the real screen and phone pages against a stub AirConsole: connect/disconnect on demand,
+      every outgoing message recorded, turn clock warpable. Serve the repo root and open
+      <code>/tools/harness/harness.html</code>.
+    </p>
+    <div class="stage">
+      <iframe id="tv" title="Gotcha screen"></iframe>
+      <iframe id="phone" title="Gotcha phone"></iframe>
+    </div>
+    <pre id="out"></pre>
+
+    <script>
+      // Paths are resolved from this page, so the harness also works when the
+      // game is served from a subdirectory (the deployed copy lives under
+      // /apps/gotcha/).
+      const APP_ROOT = new URL('../../', location.href);
+      const STUB_URL = new URL('stub-airconsole.js', location.href).href;
+      const app = (file) => new URL(file, APP_ROOT).href;
+
+      const out = document.getElementById('out');
+      const report = [];
+      window.__report = report;
+      window.__done = false;
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      function waitFor(fn, ms = 3000, step = 40) {
+        return new Promise((resolve) => {
+          const t0 = Date.now();
+          const tick = () => {
+            let value = null;
+            try { value = fn(); } catch (e) { value = null; }
+            if (value) return resolve(value);
+            if (Date.now() - t0 > ms) return resolve(null);
+            setTimeout(tick, step);
+          };
+          tick();
+        });
+      }
+
+      function log(name, pass, detail) {
+        report.push({ name, pass: Boolean(pass), detail: detail || '' });
+        const line = document.createElement('span');
+        line.className = pass ? 'pass' : 'fail';
+        line.textContent = (pass ? 'PASS  ' : 'FAIL  ') + name + (detail ? '  — ' + detail : '') + '\n';
+        out.appendChild(line);
+      }
+
+      function heading(text) {
+        const line = document.createElement('span');
+        line.className = 'head';
+        line.textContent = text + '\n';
+        out.appendChild(line);
+      }
+
+      // Load a game page into an iframe with the stub in front of its scripts.
+      // srcdoc keeps the frame same-origin, so the test page can drive it.
+      async function mount(iframe, page) {
+        const html = await fetch(app(page)).then((r) => r.text());
+        const inject = '<base href="' + APP_ROOT.href + '"><script src="' + STUB_URL + '"><\/script>';
+        const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
+        if (doc === html) throw new Error(page + ' has no <head> to inject the stub into');
+        iframe.srcdoc = doc;
+        const installed = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__fire, 6000);
+        if (!installed) throw new Error('the stub never installed for ' + page);
+        // The page boots asynchronously: its SDK instance only exists once the
+        // game script has run, and devices must arrive after that.
+        const booted = await waitFor(() => iframe.contentWindow.__ac, 6000);
+        if (!booted) throw new Error('the game never created an AirConsole instance for ' + page);
+      }
+
+      const rowText = (win, seat) => {
+        const row = win.document.querySelectorAll('#players .player')[seat];
+        return row ? row.innerText.replace(/\s+/g, ' ').trim() : '';
+      };
+
+      const lastState = (win, deviceId) => {
+        const all = win.__fire.messages().filter((m) => m.data && m.data.t === 'state');
+        const mine = deviceId === undefined ? all : all.filter((m) => m.deviceId === deviceId);
+        return mine.length ? mine[mine.length - 1] : null;
+      };
+
+      const deviceOf = (seat) => (seat === 0 ? 11 : seat === 1 ? 12 : null);
+
+      // Plays the simplest legal move a phone holds, the same message its
+      // Confirm button sends. Used to hand the turn on without a phone attached.
+      function playSimpleMove(win, seat) {
+        const deviceId = deviceOf(seat);
+        const state = lastState(win, deviceId);
+        if (!deviceId || !state || !state.data.you || !state.data.you.isTurn) return false;
+        for (const entry of state.data.you.cards || []) {
+          const option = (entry.options || []).find((o) => o.type !== 'split' && o.key && (o.path || []).length);
+          if (option) {
+            win.__fire.message(deviceId, { t: 'play', cardIdx: entry.idx, key: option.key });
+            return true;
+          }
+        }
+        win.__fire.message(deviceId, { t: 'toss' });
+        return true;
+      }
+
+      // ---------------------------------------------------------------- screen
+
+      async function screenTests() {
+        heading('Big screen (screen.html)');
+        const tv = document.getElementById('tv');
+        await mount(tv, 'screen.html');
+        const w = tv.contentWindow;
+        w.__nicknames = { 11: 'Alice', 12: 'Bob' };
+
+        w.__fire.connect(11);
+        w.__fire.connect(12);
+        w.__fire.message(11, { t: 'ready', ready: true });
+        w.__fire.message(12, { t: 'ready', ready: true });
+
+        const started = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' ? s : null;
+        }, 3000);
+        log(
+          'both phones ready starts the match',
+          started && started.data.pub.count === 4,
+          started ? 'seats ' + started.data.pub.players.map((p) => p.name).join(', ') : 'no playing state'
+        );
+
+        // A phone drops: the table keeps playing with a bot in that seat.
+        w.__fire.disconnect(12);
+        const covered = await waitFor(() => (/BOT/.test(rowText(w, 1)) ? rowText(w, 1) : null), 1500);
+        log(
+          'a dropped phone is covered by a bot',
+          covered && /Bob/.test(covered),
+          'seat 2 row: ' + (covered || rowText(w, 1) || '(no row)')
+        );
+
+        // The same device id comes back and must get its own seat again.
+        w.__fire.clear();
+        w.__fire.connect(12);
+        const back = await waitFor(() => (/^Bob$/.test(rowText(w, 1)) ? rowText(w, 1) : null), 1500);
+        log('the returning phone takes its seat back from the bot', Boolean(back), 'seat 2 row: ' + (back || rowText(w, 1) || '(no row)'));
+
+        const state = lastState(w, 12);
+        log(
+          'the returning phone is sent its own game state again',
+          Boolean(state && state.data.you && state.data.you.seat === 1 && state.data.you.name === 'Bob'),
+          state ? 'seat ' + state.data.you.seat + ', ' + (state.data.you.isTurn ? 'its turn' : 'waiting') : 'no state'
+        );
+
+        // Close out whatever turn is on the clock first, so the human turn the
+        // warp lands on starts with a full 45 s and has not already warned.
+        const open = lastState(w);
+        if (open && open.data.pub.turnSeat <= 1) playSimpleMove(w, open.data.pub.turnSeat);
+
+        const human = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.turnSeat <= 1 ? s : null;
+        }, 10000, 60);
+        log('a human turn reaches the clock', Boolean(human), human ? 'seat ' + human.data.pub.turnSeat : 'bots kept the table');
+
+        if (!human) return;
+        const deviceId = human.data.pub.turnSeat === 0 ? 11 : 12;
+        await sleep(150); // let the turn clock arm itself for this turn
+
+        w.__fire.clear();
+        w.__warp(36000); // 45 s turn, warning at 10 s left
+        const hurry = await waitFor(
+          () => w.__fire.messages().find((m) => m.data && m.data.t === 'hurry' && m.deviceId === deviceId),
+          1200
+        );
+        log(
+          'the hurry warning goes to the phone with 10 s left',
+          Boolean(hurry && hurry.data.seconds === 10),
+          hurry ? 'device ' + deviceId + ' got ' + hurry.data.seconds + ' s' : 'no hurry message'
+        );
+
+        w.__warp(11000); // past the deadline
+        const timedOut = await waitFor(() => {
+          const s = lastState(w);
+          const lines = (s && s.data.pub && s.data.pub.log) || [];
+          return lines.some((l) => /ran out of time/.test(l)) ? lines : null;
+        }, 2000);
+        log(
+          'an idle phone is auto-played when the clock runs out',
+          Boolean(timedOut),
+          (timedOut || ['no timeout in the log']).slice(-2).join(' / ')
+        );
+      }
+
+      // ----------------------------------------------------------------- phone
+
+      // A finished player has to choose which teammate to back. The screen only
+      // produces this after four marbles are home, so the phone is fed the
+      // state it would receive at that point.
+      const assistState = {
+        t: 'state',
+        pub: {
+          phase: 'playing',
+          count: 4,
+          turnSeat: 0,
+          dealer: 0,
+          handNumber: 3,
+          handSize: 5,
+          deckLeft: 40,
+          discarded: 0,
+          winnerTeam: null,
+          players: [
+            { seat: 0, name: 'Alice', team: 0, finished: true, home: 4, base: 0, onTrack: 0, inHomeRow: 0, assist: null, handCount: 0, tossed: false },
+            { seat: 1, name: 'Bob', team: 0, finished: false, home: 1, base: 2, onTrack: 1, inHomeRow: 0, assist: null, handCount: 5, tossed: false },
+            { seat: 2, name: 'Cy', team: 1, finished: false, home: 0, base: 3, onTrack: 1, inHomeRow: 0, assist: null, handCount: 5, tossed: false },
+            { seat: 3, name: 'Bot 4', team: 1, finished: false, home: 0, base: 4, onTrack: 0, inHomeRow: 0, assist: null, handCount: 5, tossed: false },
+          ],
+          log: ['Alice brought every marble home.'],
+          marbles: [[], [], [], []],
+        },
+        you: {
+          seat: 0,
+          name: 'Alice',
+          team: 0,
+          finished: true,
+          isTurn: false,
+          controlSeat: null,
+          controlName: null,
+          hand: [],
+          cards: [],
+          canToss: false,
+          mercy: false,
+          assist: null,
+          needAssistChoice: true,
+          teammates: [{ seat: 1, name: 'Bob' }, { seat: 2, name: 'Cy' }],
+          selection: null,
+          split: null,
+          handNumber: 3,
+          handSize: 5,
+        },
+      };
+
+      async function phoneTests() {
+        heading('Phone (controller.html)');
+        const phone = document.getElementById('phone');
+        await mount(phone, 'controller.html');
+        const w = phone.contentWindow;
+        const body = () => w.document.body.innerText.replace(/\s+/g, ' ');
+        const sentOf = (type) => w.__fire.messages().filter((m) => m.data && m.data.t === type);
+
+        // Assist choice: a finished player picks which teammate to back.
+        w.__fire.message(0, assistState);
+        const asked = await waitFor(() => /Choose a teammate to assist/.test(body()), 1500);
+        const chips = [...w.document.querySelectorAll('[data-act="assist"]')].map((b) => ({
+          seat: b.getAttribute('data-seat'),
+          name: b.innerText.trim(),
+        }));
+        log(
+          'the phone asks which teammate to assist',
+          asked && chips.length === 2,
+          chips.map((c) => c.name).join(', ') || body().slice(0, 90)
+        );
+
+        w.__fire.clear();
+        const chip = [...w.document.querySelectorAll('[data-act="assist"]')].find(
+          (b) => b.getAttribute('data-seat') === '2'
+        );
+        if (chip) chip.click();
+        const choice = await waitFor(() => sentOf('assist').slice(-1)[0], 1000);
+        log(
+          'picking a partner sends the assist choice to the table',
+          Boolean(choice) && choice.data.target === 2,
+          choice ? JSON.stringify(choice.data) : 'nothing sent'
+        );
+
+        // Hurry warning: the toast the phone shows in the last 10 s of a turn.
+        w.__fire.clear();
+        w.__fire.message(0, { t: 'hurry', seconds: 10 });
+        const toast = await waitFor(() => {
+          const el = w.document.querySelector('.toast');
+          return el && el.classList.contains('on') ? el : null;
+        }, 1200);
+        log(
+          'the hurry message raises the 10 second toast',
+          Boolean(toast) && /10 seconds left/.test(toast.textContent),
+          toast ? toast.textContent : 'no toast'
+        );
+
+        // Haptics: the same two patterns the capture feedback uses.
+        const vibes = () => w.__fire.messages().filter((m) => m.kind === 'vibrate').map((m) => m.pattern);
+
+        w.__fire.clear();
+        w.__fire.message(0, { t: 'buzz', role: 'hit' });
+        const hit = await waitFor(() => (vibes().length ? vibes() : null), 1200);
+        log('a hit buzz is one long pulse', Boolean(hit) && hit.length === 1 && hit[0] === 500, 'vibrate ' + JSON.stringify(hit || []));
+
+        w.__fire.clear();
+        w.__fire.message(0, { t: 'buzz', role: 'capture' });
+        // The second pulse lands after a 300 ms timer.
+        const capture = await waitFor(() => (vibes().length >= 2 ? vibes() : null), 1200);
+        log(
+          'a capture buzz is the 200 / 100 / 200 pattern',
+          Boolean(capture) && capture.length === 2 && capture.every((p) => p === 200),
+          'vibrate ' + JSON.stringify(capture || [])
+        );
+      }
+
+      (async () => {
+        try {
+          await screenTests();
+        } catch (e) {
+          log('screen tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await phoneTests();
+        } catch (e) {
+          log('phone tests ran', false, String(e && e.message ? e.message : e));
+        }
+        const failed = report.filter((r) => !r.pass).length;
+        heading(failed === 0 ? 'All ' + report.length + ' checks passed.' : failed + ' of ' + report.length + ' checks failed.');
+        window.__done = true;
+        window.__summary = { total: report.length, failed };
+      })();
+    </script>
+  </body>
+</html>
