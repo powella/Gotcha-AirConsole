@@ -18,6 +18,7 @@ let alloc = [];
 let errorText = '';
 let errorTimer = null;
 let helloTimer = null;
+let heartbeatTimer = null;
 // The marble this phone is looking at, mirrored as a soft pulse on the big
 // screen. Only the marble's current slot is shared, never its destination.
 let focusMarble = null;
@@ -66,6 +67,24 @@ function marbleOfSelection() {
 
 function sayHi() {
   send({ t: 'hello' });
+}
+
+// The screen cannot rely on the SDK reporting a suspended phone, so the phone
+// proves it is awake on its own. Four seconds is comfortably inside the
+// screen's silence window, and a beat is a few bytes.
+const HEARTBEAT_MS = 4000;
+
+function startHeartbeat() {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(() => send({ t: 'ping' }), HEARTBEAT_MS);
+}
+
+// Coming back from a lock or a tab switch should not wait for the next beat or
+// for the player to tap something.
+function wakeUp() {
+  if (document.hidden) return;
+  sayHi();
+  send({ t: 'ping' });
 }
 
 async function connect() {
@@ -144,6 +163,9 @@ async function connect() {
   };
   airconsole.onConnect = sayHi;
   airconsole.onReady = sayHi;
+  document.addEventListener('visibilitychange', wakeUp);
+  window.addEventListener('pageshow', wakeUp);
+  startHeartbeat();
   sayHi();
   helloTimer = setInterval(sayHi, 1500);
   setTimeout(() => {

@@ -68,6 +68,11 @@ let bootLine = '';
 // A human turn gets a deadline so one idle phone cannot stall the table.
 const TURN_MS = 45000;
 const HURRY_MS = 10000;
+// A phone beats every 4 s. A seat that has said nothing for this long is treated
+// as gone even when the SDK never reported a disconnect, and a bot covers it.
+const SILENCE_MS = 12000;
+// When each device was last heard from, keyed by device id.
+const lastSeen = new Map();
 let turnKey = '';
 let turnEnds = 0;
 let turnWarned = false;
@@ -78,7 +83,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-11-29 conn-log';
+const BUILD = '2026-11-29 heartbeat';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -296,6 +301,7 @@ function demoOverlay(title, text) {
 
 async function boot() {
   bootLine = logConn(`screen build ${BUILD} started`);
+  setInterval(coverQuietSeats, 2000);
   if (demoMode) {
     startDemo(demoParam);
   } else if (window.parent === window) {
@@ -322,6 +328,11 @@ async function boot() {
 }
 
 // ------------------------------------------------------------------ lobby
+
+function markAlive(deviceId) {
+  if (deviceId === null || deviceId === undefined) return;
+  lastSeen.set(deviceId, Date.now());
+}
 
 function stamp(date = new Date()) {
   return [date.getHours(), date.getMinutes(), date.getSeconds()]
@@ -360,6 +371,7 @@ function repackSeats() {
 }
 
 function handleConnect(deviceId) {
+  markAlive(deviceId);
   let rec = seats.find((s) => s.deviceId === deviceId);
 
   if (game) {
@@ -433,6 +445,33 @@ function sendFullNotice(deviceId) {
   });
 }
 
+// A phone that suspends can stop reporting without the SDK ever calling
+// onDisconnect, so silence is treated as a drop: the seat is covered by a bot
+// and can still be taken back by the same device when it wakes up.
+function coverQuietSeats() {
+  if (!game || game.phase === 'over') return;
+  const now = Date.now();
+  let changed = false;
+  for (const rec of seats) {
+    if (rec.bot || !rec.online) continue;
+    if (rec.deviceId === null || rec.deviceId === undefined) continue;
+    if (rec.seat >= game.count) continue;
+    const seen = lastSeen.get(rec.deviceId) || 0;
+    if (!seen || now - seen <= SILENCE_MS) continue;
+    rec.online = false;
+    rec.ready = false;
+    rec.bot = true;
+    logConn(
+      `device ${rec.deviceId} went quiet ${Math.round((now - seen) / 1000)}s — seat ${rec.seat + 1} is covered by a bot until ${rec.name} returns`
+    );
+    changed = true;
+  }
+  if (changed) {
+    sendAll();
+    scheduleBots();
+  }
+}
+
 // A phone that arrives mid-match with no seat record: either it is the phone
 // that just dropped coming back with a fresh device id, or it is a newcomer.
 // AirConsole keeps a player's nickname across a reconnect, so a nickname that
@@ -452,6 +491,7 @@ function seatNewDevice(deviceId) {
 // its place at the table; only the device id changes.
 function restoreSeat(rec, deviceId, nickname) {
   const previous = rec.deviceId;
+  markAlive(deviceId);
   rec.deviceId = deviceId;
   rec.online = true;
   rec.bot = false;
@@ -478,6 +518,7 @@ function takeOverSeat(deviceId) {
   const name = (airconsole.getNickname(deviceId) || '').trim() || `Player ${seat + 1}`;
   const previous = game.players[seat].name;
   seats[seat] = { deviceId, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
+  markAlive(deviceId);
   game.players[seat].name = name;
   logConn(`device ${deviceId} took seat ${seat + 1}: ${previous} is now played by ${name}`);
   sendStateTo(deviceId);
@@ -660,6 +701,21 @@ function flashError(deviceId, message) {
 function handleMessage(deviceId, data) {
   if (!data || typeof data !== 'object') return;
   const rec = seats.find((s) => s.deviceId === deviceId);
+  if (rec) markAlive(deviceId);
+  if (data.t === 'ping') {
+    // A heartbeat is not a seat request: it only proves the phone is awake, and
+    // it wakes a seat the screen covered after a silence.
+    if (rec && game && rec.seat < game.count && (!rec.online || rec.bot)) {
+      rec.online = true;
+      rec.bot = false;
+      game.players[rec.seat].name = rec.name;
+      logConn(`device ${deviceId} is back in seat ${rec.seat + 1} (${rec.name})`);
+      sendStateTo(deviceId);
+      sendAll();
+      scheduleBots();
+    }
+    return;
+  }
   if (data.t === 'hello') {
     if (!game) {
       // A phone that arrived during a match joins as soon as the table resets.

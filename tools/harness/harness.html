@@ -339,6 +339,32 @@
           Boolean(notice && /Match in progress/.test(notice.data.title)),
           notice ? notice.data.title + ' — ' + notice.data.text : 'no notice'
         );
+
+        // The SDK does not always report a suspended phone. Nothing is fired for
+        // this seat: it just stops talking, and the screen has to notice.
+        const quiet = await waitFor(() => (/BOT/.test(rowText(w, 0)) ? rowText(w, 0) : null), 20000);
+        log(
+          'a phone that goes quiet is covered by a bot',
+          Boolean(quiet),
+          'seat 1 row: ' + (quiet || rowText(w, 0))
+        );
+        const silenceLine = await waitFor(
+          () => tableLog().find((l) => /went quiet/.test(l)) || null,
+          2000
+        );
+        log(
+          'the silence is logged with a timestamp',
+          Boolean(silenceLine),
+          silenceLine || 'no line: ' + tableLog().slice(-2).join(' / ')
+        );
+
+        w.__fire.message(11, { t: 'ping' });
+        const awake = await waitFor(() => (/^Alice$/.test(rowText(w, 0)) ? rowText(w, 0) : null), 3000);
+        log(
+          'the quiet phone gets its seat back on the next beat',
+          Boolean(awake),
+          'seat 1 row: ' + (awake || rowText(w, 0))
+        );
       }
 
       // ----------------------------------------------------------------- phone
@@ -451,6 +477,19 @@
           'a capture buzz is the 200 / 100 / 200 pattern',
           Boolean(capture) && capture.length === 2 && capture.every((p) => p === 200),
           'vibrate ' + JSON.stringify(capture || [])
+        );
+
+        // The phone beats on its own, so the screen can tell a suspended phone
+        // from a quiet one without the SDK reporting anything.
+        const beatsBefore = sentOf('ping').length;
+        const beat = await waitFor(
+          () => (sentOf('ping').length > beatsBefore ? sentOf('ping').length : null),
+          6000
+        );
+        log(
+          'the phone keeps sending heartbeats while it plays',
+          Boolean(beat),
+          beat ? beat + ' beats sent so far' : 'no ping in 6 s'
         );
       }
 
