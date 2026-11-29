@@ -587,13 +587,56 @@ function renderLobby() {
     `<div class="lobby-foot">${you.ready ? 'Waiting for the other phones\u2026' : 'Cards are dealt once every phone is ready.'}</div>`;
 }
 
+// Where this phone finished: winning team first, then marbles home, then the
+// Gotchas it landed.
+function placementOf(seat) {
+  const rows = pub.players.slice().sort((a, b) => {
+    const aw = a.team === pub.winnerTeam ? 1 : 0;
+    const bw = b.team === pub.winnerTeam ? 1 : 0;
+    if (aw !== bw) return bw - aw;
+    if (b.home !== a.home) return b.home - a.home;
+    return (b.captures || 0) - (a.captures || 0) || a.seat - b.seat;
+  });
+  return { index: rows.findIndex((p) => p.seat === seat) + 1, total: rows.length };
+}
+
+function ordinal(n) {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th';
+  return `${n}${suffix}`;
+}
+
 function renderOver() {
   const team = pub.winnerTeam;
   const won = you && team !== null && you.team === team;
+  const place = placementOf(you.seat);
+  const rematch = you.rematch || {};
+  const rows = pub.players
+    .slice()
+    .sort((a, b) => (a.team === team ? 0 : 1) - (b.team === team ? 0 : 1) || a.seat - b.seat)
+    .map(
+      (p) =>
+        `<div class="over-row ${p.team === team ? 'won' : ''}">` +
+        `<span class="chip" style="background:${colorOf(p.seat)}"></span>` +
+        `<span class="name">${escapeHtml(p.name)}</span>` +
+        `<span class="num">${p.home}<small>HOME</small></span>` +
+        `<span class="num">${p.captures || 0}<small>GOTCHAS</small></span></div>`
+    )
+    .join('');
   root.innerHTML =
-    `<div class="win"><h2>${won ? 'VICTORY' : 'GAME OVER'}</h2>` +
-    `<p>Team ${team === null ? '?' : team + 1} brought every marble home.</p></div>` +
-    scoreboard();
+    `<div class="over ${won ? 'won' : ''}">` +
+    `<div class="over-kicker">${won ? 'Victory' : 'Game over'}</div>` +
+    `<h2>${won ? 'YOUR TEAM WINS!' : `TEAM ${team === null ? '?' : team + 1} WINS`}</h2>` +
+    `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +
+    ` &middot; Team ${you.team + 1}</div>` +
+    `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
+    `<button class="rematch-btn ${rematch.voted ? 'on' : ''}" data-act="rematch">` +
+    `${rematch.voted ? 'REMATCH VOTED \u2713' : 'VOTE FOR REMATCH'}</button>` +
+    (rematch.master
+      ? `<button class="exit-btn" data-act="exit">EXIT TO LOBBY</button>`
+      : '') +
+    `<div class="over-votes">${rematch.votes || 0}/${rematch.total || 0} voted` +
+    `${rematch.master ? ' \u00b7 your vote starts the next table' : ''}</div>` +
+    `</div>`;
 }
 
 function render() {
@@ -644,6 +687,18 @@ root.addEventListener('click', (event) => {
     you.ready = !you.ready;
     render();
     send({ t: 'ready', ready: you.ready });
+    return;
+  }
+
+  if (act === 'rematch' && pub && pub.phase === 'over') {
+    (you.rematch = you.rematch || {}).voted = true;
+    render();
+    send({ t: 'rematch', vote: true });
+    return;
+  }
+
+  if (act === 'exit' && pub && pub.phase === 'over') {
+    send({ t: 'exit' });
     return;
   }
 

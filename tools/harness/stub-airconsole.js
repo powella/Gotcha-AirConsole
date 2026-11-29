@@ -35,6 +35,10 @@
       return (window.__nicknames && window.__nicknames[deviceId]) || null;
     }
 
+    getProfilePicture(deviceId) {
+      return (window.__pictures && window.__pictures[deviceId]) || null;
+    }
+
     getDeviceId() {
       return 0;
     }

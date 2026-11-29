@@ -747,6 +747,131 @@ body {
   margin: 0;
 }
 
+/* ---------------------------------------------------------------- game over */
+
+.over {
+  padding: 16px 2px 10px;
+  text-align: center;
+}
+
+.over-kicker {
+  font-family: var(--display);
+  font-size: 10.5px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.over h2 {
+  margin: 8px 0 4px;
+  font-family: var(--display);
+  font-size: 23px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.over.won h2 {
+  color: var(--gold);
+  text-shadow: 0 0 24px rgba(255, 210, 87, 0.35);
+}
+
+.over-place {
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.over-place b {
+  font-family: var(--display);
+  color: var(--text);
+}
+
+.over-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #161e2a;
+  background: #0f151f;
+  font-size: 13px;
+}
+
+.over-row .chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.over-row .name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--display);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.over-row .num {
+  font-family: var(--display);
+  font-size: 12px;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.over-row .num small {
+  margin-left: 2px;
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.over-row.won {
+  border-color: rgba(255, 210, 87, 0.45);
+}
+
+.rematch-btn {
+  width: 100%;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--gold);
+  background: var(--gold);
+  color: #1a1405;
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  cursor: pointer;
+}
+
+.rematch-btn.on {
+  background: transparent;
+  color: var(--gold);
+}
+
+.exit-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #2c3a4f;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 1.4px;
+  cursor: pointer;
+}
+
+.over-votes {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
 /* Hurry-up / status toast that floats over whatever screen is showing. */
 .toast {
   position: fixed;

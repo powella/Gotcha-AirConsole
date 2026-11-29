@@ -29,6 +29,21 @@
         <div id="actions" class="actions"></div>
       </aside>
     </div>
+
+    <!-- Full-screen end-game celebration. It sits above the board and the
+         panel once a team has every marble home. -->
+    <div id="victory" hidden>
+      <canvas id="confetti"></canvas>
+      <div class="victory-card">
+        <div class="victory-kicker">Gotcha &middot; final result</div>
+        <h1 id="victory-title">TEAM 1 WINS THE GAME!</h1>
+        <p id="victory-sub" class="victory-sub"></p>
+        <div id="victory-winners" class="victory-winners"></div>
+        <div id="victory-stats" class="victory-stats"></div>
+        <div id="victory-actions" class="victory-actions"></div>
+        <div id="victory-votes" class="victory-votes"></div>
+      </div>
+    </div>
     <script type="module" src="./screen/screen.js"></script>
   </body>
 </html>

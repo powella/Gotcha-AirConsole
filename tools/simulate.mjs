@@ -84,6 +84,12 @@ function playGame(count, seed) {
 
   const winners = game.players.filter((p) => p.team === game.winnerTeam);
   if (!winners.every((p) => p.finished)) throw new Error('winner team has unfinished players');
+  // The end-game scoreboard reads the per-player Gotcha counter, so it has to
+  // agree with the capture events the table actually saw.
+  const counted = game.players.reduce((sum, p) => sum + p.captures, 0);
+  if (counted !== stats.captures) {
+    throw new Error(`capture counter mismatch: ${counted} on players, ${stats.captures} in events`);
+  }
   for (const p of game.players) {
     const done = p.marbles.filter((m) => m.zone === 'done').length;
     if (done === 4 && !p.finished) throw new Error('four home marbles but player is not finished');

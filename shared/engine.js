@@ -36,6 +36,8 @@ export function createGame(count, names) {
       needAssistChoice: false,
       stuck: 0,
       mercy: false,
+      // Gotchas this player landed during the match, for the final scoreboard.
+      captures: 0,
     });
   }
 
@@ -189,6 +191,7 @@ function applyPlan(g, ownerSeat, plan) {
     });
     target.zone = 'base';
     target.p = -1;
+    owner.captures += 1;
   }
   return events;
 }
@@ -494,6 +497,7 @@ export function publicView(g) {
       onTrack: p.marbles.filter((m) => m.zone === 'track').length,
       inHomeRow: p.marbles.filter((m) => m.zone === 'home').length,
       assist: p.assist,
+      captures: p.captures,
       handCount: (g.hands[p.seat] || []).length,
       tossed: Boolean(g.tossed[p.seat]),
     })),

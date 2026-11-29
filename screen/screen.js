@@ -46,6 +46,15 @@ const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayText = document.getElementById('overlay-text');
 const overlayActions = document.getElementById('overlay-actions');
+const victoryEl = document.getElementById('victory');
+const victoryTitle = document.getElementById('victory-title');
+const victorySub = document.getElementById('victory-sub');
+const victoryWinners = document.getElementById('victory-winners');
+const victoryStats = document.getElementById('victory-stats');
+const victoryActions = document.getElementById('victory-actions');
+const victoryVotes = document.getElementById('victory-votes');
+const confettiCanvas = document.getElementById('confetti');
+const confettiCtx = confettiCanvas.getContext('2d');
 
 const params = new URLSearchParams(location.search);
 const hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
@@ -71,6 +80,10 @@ const HURRY_MS = 10000;
 // A phone beats every 4 s. A seat that has said nothing for this long is treated
 // as gone even when the SDK never reported a disconnect, and a bot covers it.
 const SILENCE_MS = 12000;
+// The lobby forgives less: a phone that stops talking there is the one thing
+// that can leave the table stuck on Ready, and the worst a false positive costs
+// is tapping Ready again. Two missed beats, with the 2 s sweep on top.
+const LOBBY_SILENCE_MS = 9000;
 // When each device was last heard from, keyed by device id.
 const lastSeen = new Map();
 let turnKey = '';
@@ -83,7 +96,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-11-29 heartbeat';
+const BUILD = '2026-11-29 victory';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -92,6 +105,12 @@ let blasts = [];
 let focusMarble = null;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 let botTimer = null;
+// Phones that asked for another match. Cleared whenever the table resets.
+let rematchVotes = new Set();
+// Confetti streams behind the winners' cards on the victory screen.
+let confetti = [];
+let confettiFrameId = 0;
+let victoryShown = false;
 
 // ------------------------------------------------------------------ helpers
 
@@ -446,30 +465,38 @@ function sendFullNotice(deviceId) {
 }
 
 // A phone that suspends can stop reporting without the SDK ever calling
-// onDisconnect, so silence is treated as a drop: the seat is covered by a bot
-// and can still be taken back by the same device when it wakes up.
+// onDisconnect, so silence is treated as a drop. During a match the seat is
+// covered by a bot and can still be taken back by the same device when it wakes
+// up. In the lobby the phone simply stops counting, which hands the master to
+// the next phone and lets an otherwise ready table start without it.
 function coverQuietSeats() {
-  if (!game || game.phase === 'over') return;
+  if (game && game.phase === 'over') return;
   const now = Date.now();
+  const limit = game ? SILENCE_MS : LOBBY_SILENCE_MS;
   let changed = false;
   for (const rec of seats) {
     if (rec.bot || !rec.online) continue;
     if (rec.deviceId === null || rec.deviceId === undefined) continue;
-    if (rec.seat >= game.count) continue;
+    if (game && rec.seat >= game.count) continue;
     const seen = lastSeen.get(rec.deviceId) || 0;
-    if (!seen || now - seen <= SILENCE_MS) continue;
+    if (!seen || now - seen <= limit) continue;
+    const quiet = Math.round((now - seen) / 1000);
     rec.online = false;
     rec.ready = false;
-    rec.bot = true;
+    if (game) rec.bot = true;
     logConn(
-      `device ${rec.deviceId} went quiet ${Math.round((now - seen) / 1000)}s — seat ${rec.seat + 1} is covered by a bot until ${rec.name} returns`
+      game
+        ? `device ${rec.deviceId} went quiet ${quiet}s — seat ${rec.seat + 1} is covered by a bot until ${rec.name} returns`
+        : `device ${rec.deviceId} went quiet ${quiet}s — dropped from the lobby until ${rec.name} returns`
     );
     changed = true;
   }
-  if (changed) {
-    sendAll();
-    scheduleBots();
-  }
+  if (!changed) return;
+  // A quiet phone must not hold the table on Ready: if the phones that are
+  // still here are all ready, the match starts without it.
+  if (!game && beginIfReady()) return;
+  sendAll();
+  scheduleBots();
 }
 
 // A phone that arrives mid-match with no seat record: either it is the phone
@@ -594,6 +621,8 @@ function startMatch(live, count) {
   boardCanvas = null;
   resetVisual();
   overlay.hidden = true;
+  hideVictory(false);
+  rematchVotes = new Set();
   updatePanel();
   sendAll();
   scheduleBots();
@@ -617,6 +646,10 @@ function resetToLobby() {
   lastPhase = 'lobby';
   prevHome = {};
   focusMarble = null;
+  rematchVotes = new Set();
+  hideVictory(true);
+  // The board is back to the lobby, so the game-over card must not linger.
+  overlay.hidden = true;
   if (botTimer) {
     clearTimeout(botTimer);
     botTimer = null;
@@ -629,6 +662,221 @@ function resetToLobby() {
   }
   repackSeats();
   sendAll();
+}
+
+// ------------------------------------------------------------------ victory
+
+function winningSeats() {
+  if (!game || game.winnerTeam === null) return [];
+  return game.players.filter((p) => p.team === game.winnerTeam).map((p) => p.seat);
+}
+
+// The phones that are actually in this match: the rematch is their call.
+function rematchPhones() {
+  if (!game) return [];
+  return seats.filter(
+    (s) => !s.bot && s.online && s.seat < game.count && s.deviceId !== null && s.deviceId !== undefined
+  );
+}
+
+// AirConsole knows the player's own picture; a bot or a phone without one falls
+// back to initials drawn in the team colour.
+function profilePicture(seat) {
+  const rec = seats[seat];
+  if (!airconsole || !rec || rec.deviceId === null || rec.deviceId === undefined) return null;
+  try {
+    return airconsole.getProfilePicture(rec.deviceId) || null;
+  } catch {
+    return null;
+  }
+}
+
+function winnerCard(seat) {
+  const rec = seats[seat];
+  const name = game.players[seat].name;
+  const picture = profilePicture(seat);
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0])
+      .join('')
+      .toUpperCase() || '?';
+  return (
+    `<div class="winner-card">` +
+    (picture
+      ? `<img src="${escapeHtml(picture)}" alt="${escapeHtml(name)}" />`
+      : `<div class="winner-fallback">${escapeHtml(initials)}</div>`) +
+    `<div class="winner-name">${escapeHtml(name)}</div>` +
+    `<div class="winner-tag">${rec && rec.bot ? 'Bot partner' : 'Winning partner'}</div>` +
+    `</div>`
+  );
+}
+
+// Marbles brought home and Gotchas landed, winners first.
+function statRows() {
+  const team = game.winnerTeam;
+  const order = game.players
+    .slice()
+    .sort((a, b) => (a.team === team ? 0 : 1) - (b.team === team ? 0 : 1) || a.seat - b.seat);
+  return order
+    .map((player) => {
+      const home = player.marbles.filter((m) => m.zone === 'done').length;
+      return (
+        `<div class="stat-row ${player.team === team ? 'won' : ''}">` +
+        `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
+        `<span class="who">${escapeHtml(player.name)}</span>` +
+        `<span class="num">${home}<small>HOME</small></span>` +
+        `<span class="num">${player.captures || 0}<small>GOTCHAS</small></span>` +
+        `</div>`
+      );
+    })
+    .join('');
+}
+
+function updateVictoryVotes() {
+  if (!game || game.phase !== 'over') return;
+  const phones = rematchPhones().length;
+  victoryVotes.textContent = `${rematchVotes.size} of ${phones} phone${
+    phones === 1 ? '' : 's'
+  } voted for a rematch \u00b7 the master's vote starts it`;
+}
+
+function showVictory() {
+  if (!game || game.phase !== 'over') return;
+  if (victoryShown) {
+    updateVictoryVotes();
+    return;
+  }
+  const team = game.winnerTeam;
+  const winners = winningSeats();
+  const colour = winners.length ? colorOf(winners[0]) : '#ffd257';
+  victoryEl.style.setProperty('--team', colour);
+  victoryTitle.textContent = team === null ? 'GAME OVER' : `TEAM ${team + 1} WINS THE GAME!`;
+  victorySub.textContent =
+    team === null
+      ? 'The match is over.'
+      : `Every marble on Team ${team + 1} came home on hand ${game.handNumber}.`;
+  victoryWinners.innerHTML = winners.map(winnerCard).join('');
+  victoryStats.innerHTML = statRows();
+  victoryActions.innerHTML = '';
+  const back = document.createElement('button');
+  back.className = 'gold';
+  back.textContent = 'BACK TO LOBBY';
+  back.onclick = rematchNow;
+  victoryActions.appendChild(back);
+  updateVictoryVotes();
+  victoryShown = true;
+  victoryEl.hidden = false;
+  victoryEl.classList.remove('fading');
+  startConfetti(colour);
+}
+
+function hideVictory(fade) {
+  victoryShown = false;
+  stopConfetti();
+  if (!fade) {
+    victoryEl.hidden = true;
+    victoryEl.classList.remove('fading');
+    return;
+  }
+  if (victoryEl.hidden) return;
+  // Fade the celebration out and reveal the lobby underneath.
+  victoryEl.classList.add('fading');
+  setTimeout(() => {
+    if (victoryShown) return;
+    victoryEl.hidden = true;
+    victoryEl.classList.remove('fading');
+  }, 460);
+}
+
+// One vote is enough when it comes from the master; otherwise the whole table
+// has to agree. Either way the seats survive, so nobody reconnects.
+function voteRematch(rec) {
+  if (!game || game.phase !== 'over' || rematchVotes.has(rec.deviceId)) return;
+  rematchVotes.add(rec.deviceId);
+  const phones = rematchPhones();
+  logConn(`device ${rec.deviceId} voted for a rematch (${rematchVotes.size}/${phones.length})`);
+  const master = seats.find((s) => s.seat === masterSeat());
+  const unanimous = phones.length > 0 && phones.every((s) => rematchVotes.has(s.deviceId));
+  if (unanimous || (master && master.deviceId === rec.deviceId)) {
+    rematchNow();
+    return;
+  }
+  sendAll();
+}
+
+function rematchNow() {
+  if (!game) return;
+  logConn('the table is going back to the lobby for a rematch');
+  resetToLobby();
+}
+
+// ------------------------------------------------------------------ confetti
+
+function startConfetti(teamColour) {
+  stopConfetti();
+  const colours = ['#ffd257', '#ffe9a3', '#fff6d8', teamColour];
+  confetti = Array.from({ length: 150 }, () => ({
+    x: Math.random(),
+    y: -Math.random() * 1.1,
+    w: 5 + Math.random() * 7,
+    h: 9 + Math.random() * 12,
+    vy: 0.1 + Math.random() * 0.16,
+    drift: Math.random() * Math.PI * 2,
+    spin: (Math.random() - 0.5) * 5,
+    angle: Math.random() * Math.PI,
+    colour: colours[Math.floor(Math.random() * colours.length)],
+  }));
+  let last = performance.now();
+  const step = (now) => {
+    if (!victoryShown) return;
+    const dt = Math.min(48, now - last) / 1000;
+    last = now;
+    drawConfetti(dt);
+    confettiFrameId = requestAnimationFrame(step);
+  };
+  confettiFrameId = requestAnimationFrame(step);
+}
+
+function stopConfetti() {
+  if (confettiFrameId) cancelAnimationFrame(confettiFrameId);
+  confettiFrameId = 0;
+  confetti = [];
+  confettiCtx.setTransform(1, 0, 0, 1, 0, 0);
+  confettiCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+}
+
+function drawConfetti(dt) {
+  const width = confettiCanvas.clientWidth;
+  const height = confettiCanvas.clientHeight;
+  if (!width || !height) return;
+  if (confettiCanvas.width !== Math.round(width * dpr) || confettiCanvas.height !== Math.round(height * dpr)) {
+    confettiCanvas.width = Math.round(width * dpr);
+    confettiCanvas.height = Math.round(height * dpr);
+  }
+  confettiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  confettiCtx.clearRect(0, 0, width, height);
+  for (const bit of confetti) {
+    bit.y += bit.vy * dt;
+    bit.drift += dt * 2.2;
+    bit.x += Math.cos(bit.drift) * 0.028 * dt;
+    bit.angle += bit.spin * dt;
+    if (bit.y > 1.06) {
+      bit.y = -0.08;
+      bit.x = Math.random();
+    }
+    if (bit.x < -0.06) bit.x = 1.06;
+    if (bit.x > 1.06) bit.x = -0.06;
+    confettiCtx.save();
+    confettiCtx.translate(bit.x * width, bit.y * height);
+    confettiCtx.rotate(bit.angle);
+    confettiCtx.globalAlpha = 0.92;
+    confettiCtx.fillStyle = bit.colour;
+    confettiCtx.fillRect(-bit.w / 2, -bit.h / 2, bit.w, bit.h);
+    confettiCtx.restore();
+  }
 }
 
 // ------------------------------------------------------------------ messaging
@@ -674,22 +922,28 @@ function sendAll() {
   settleBotAssists();
   if (game && airconsole) {
     const pub = publicView(game);
+    const over = game.phase === 'over';
+    const phones = over ? rematchPhones() : [];
     for (const rec of seats) {
       if (!rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
       if (rec.seat >= game.count) continue;
-      airconsole.message(rec.deviceId, { t: 'state', pub, you: personalView(game, rec.seat) });
+      const you = personalView(game, rec.seat);
+      // The phones drive the rematch, so they get the tally with every state.
+      you.rematch = {
+        votes: rematchVotes.size,
+        total: phones.length,
+        voted: rematchVotes.has(rec.deviceId),
+        master: over && rec.seat === masterSeat(),
+      };
+      airconsole.message(rec.deviceId, { t: 'state', pub, you });
     }
   } else if (!game) {
     sendLobbyAll();
   }
   tableSounds();
   updatePanel();
-  if (game && game.phase === 'over') {
-    const teamName = game.winnerTeam === null ? '' : `Team ${game.winnerTeam + 1}`;
-    showOverlay('Game over', `${teamName} brought every marble home.`, [
-      { label: 'Play again', action: resetToLobby },
-    ]);
-  }
+  if (game && game.phase === 'over') showVictory();
+  else if (victoryShown) hideVictory(false);
 }
 
 function flashError(deviceId, message) {
@@ -704,7 +958,11 @@ function handleMessage(deviceId, data) {
   if (rec) markAlive(deviceId);
   if (data.t === 'ping') {
     // A heartbeat is not a seat request: it only proves the phone is awake, and
-    // it wakes a seat the screen covered after a silence.
+    // it wakes a seat the screen stopped counting after a silence.
+    if (rec && !game && !rec.online) {
+      handleConnect(deviceId);
+      return;
+    }
     if (rec && game && rec.seat < game.count && (!rec.online || rec.bot)) {
       rec.online = true;
       rec.bot = false;
@@ -718,9 +976,10 @@ function handleMessage(deviceId, data) {
   }
   if (data.t === 'hello') {
     if (!game) {
-      // A phone that arrived during a match joins as soon as the table resets.
-      if (rec) sendLobbyTo(deviceId);
-      else handleConnect(deviceId);
+      // A phone that arrived during a match joins as soon as the table resets,
+      // and one the lobby dropped for silence is counted again when it speaks.
+      if (!rec || !rec.online) handleConnect(deviceId);
+      else sendLobbyTo(deviceId);
       return;
     }
     if (!rec) {
@@ -754,7 +1013,15 @@ function handleMessage(deviceId, data) {
   }
 
   if (rec.seat >= game.count) return;
-  if (game.phase === 'over') return;
+  if (game.phase === 'over') {
+    // The match is done, but the phones still decide what happens next.
+    if (data.t === 'rematch') voteRematch(rec);
+    else if (data.t === 'exit') {
+      if (rec.seat === masterSeat()) rematchNow();
+      else flashError(deviceId, 'Only the master can close the table.');
+    }
+    return;
+  }
 
   const seat = rec.seat;
   switch (data.t) {
@@ -1661,6 +1928,9 @@ function drawLobby(now) {
 }
 
 function frame(now) {
+  // The board freezes behind the victory screen; only the winning move's
+  // animation is still allowed to settle.
+  const at = game && game.phase === 'over' ? 0 : now;
   watchTurn(now);
   applyTweens(now);
 
@@ -1687,10 +1957,10 @@ function frame(now) {
     } else {
       if (!boardCanvas) renderStatic();
       if (boardCanvas) ctx.drawImage(boardCanvas, 0, 0, 1000, 1000);
-      drawSeatDecorations(now);
-      drawMarbles(now);
-      drawTurnClock(now);
-      drawCaptureBlast(now);
+      drawSeatDecorations(at);
+      drawMarbles(at);
+      drawTurnClock(at);
+      drawCaptureBlast(at);
     }
     ctx.restore();
   }
@@ -1724,7 +1994,7 @@ function updatePanel() {
           `<span class="chip" style="background:${colorOf(s.seat)}"></span>` +
           `<span class="name">${escapeHtml(s.name)}</span>` +
           (s.seat === master ? '<span class="tag">host</span>' : '') +
-          `<span class="state">${s.ready ? 'ready' : 'waiting'}</span></div>`
+          `<span class="state">${!s.online ? 'offline' : s.ready ? 'ready' : 'waiting'}</span></div>`
       )
       .join('');
     panelLog.innerHTML =
@@ -1777,9 +2047,9 @@ function updatePanel() {
       .map((entry) => `<div>${escapeHtml(entry.text)}</div>`)
       .join('');
 
-  panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Play again</button>' : '';
+  panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Back to lobby</button>' : '';
   const again = document.getElementById('again');
-  if (again) again.onclick = resetToLobby;
+  if (again) again.onclick = rematchNow;
 }
 
 function escapeHtml(text) {

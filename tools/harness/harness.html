@@ -16,7 +16,8 @@
       p.note { margin: 0 0 16px; color: #8ea2bd; font-size: 13px; }
       .stage { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
       iframe { border: 1px solid #223048; border-radius: 10px; background: #060a10; }
-      #tv { width: 640px; height: 360px; }
+      #tv, #tv2 { width: 640px; height: 360px; }
+      #tv3 { width: 1120px; height: 630px; }
       #phone { width: 320px; height: 620px; }
       #out {
         margin: 18px 0 0;
@@ -42,6 +43,8 @@
     </p>
     <div class="stage">
       <iframe id="tv" title="Gotcha screen"></iframe>
+      <iframe id="tv2" title="Gotcha screen (lobby)"></iframe>
+      <iframe id="tv3" title="Gotcha screen (end game)"></iframe>
       <iframe id="phone" title="Gotcha phone"></iframe>
     </div>
     <pre id="out"></pre>
@@ -367,6 +370,311 @@
         );
       }
 
+      // ---------------------------------------------------------------- lobby
+
+      // A phone can suspend before anyone is playing, where the SDK is just as
+      // quiet: the table must not be left holding Ready on it.
+      async function lobbyTests() {
+        heading('Lobby (screen.html, a phone goes quiet before the match)');
+        const tv = document.getElementById('tv2');
+        await mount(tv, 'screen.html');
+        const w = tv.contentWindow;
+        w.__nicknames = { 21: 'Mia', 22: 'Noah', 23: 'Owen' };
+
+        const status = () => w.document.getElementById('status').innerText.replace(/\s+/g, ' ').trim();
+        const playerList = () => w.document.getElementById('players').innerText.replace(/\s+/g, ' ').trim();
+        const panelLog = () => w.document.getElementById('log').innerText;
+
+        // The harness beats for the phones that are still awake, so only the
+        // phone under test falls silent.
+        const beat = setInterval(() => {
+          for (const id of [22, 23]) w.__fire.message(id, { t: 'ping' });
+        }, 2000);
+
+        try {
+          w.__fire.connect(21); // Mia joins first, so she is the master
+          w.__fire.connect(22);
+          w.__fire.connect(23);
+          await waitFor(() => (/Mia/.test(playerList()) ? true : null), 2000);
+
+          // Nobody has tapped Ready. Mia's phone suspends and stops beating.
+          const dropped = await waitFor(() => (/Master: Noah/.test(status()) ? status() : null), 16000);
+          log(
+            'a master that goes quiet drops out of the lobby',
+            Boolean(dropped) && /2 phones/.test(dropped) && /Mia offline/i.test(playerList()),
+            (dropped || status()) + ' | ' + playerList()
+          );
+          const quietLine = await waitFor(
+            () => panelLog().split('\n').find((l) => /^\d\d:\d\d:\d\d device 21 went quiet .*dropped from the lobby/.test(l)) || null,
+            2000
+          );
+          log(
+            'the lobby silence is logged with a timestamp',
+            Boolean(quietLine),
+            quietLine || panelLog().split('\n').slice(-2).join(' / ')
+          );
+
+          // Her phone waking up is enough to count it again, no reconnect needed.
+          w.__fire.message(21, { t: 'ping' });
+          const awake = await waitFor(() => (/Master: Mia/.test(status()) ? status() : null), 3000);
+          log(
+            'the quiet phone is counted again on its next beat',
+            Boolean(awake) && /3 phones/.test(awake),
+            awake || status()
+          );
+
+          // Two phones ready, the revived master still on Ready: the table waits
+          // for her, then starts without her once she falls silent again.
+          w.__fire.message(22, { t: 'ready', ready: true });
+          w.__fire.message(23, { t: 'ready', ready: true });
+          const held = await waitFor(() => (/Ready 2\/3/.test(status()) ? status() : null), 2000);
+          log('a phone that has not confirmed Ready still holds the table', Boolean(held), held || status());
+
+          const started = await waitFor(() => {
+            const s = lastState(w);
+            return s && s.data.pub && s.data.pub.phase === 'playing' ? s : null;
+          }, 16000);
+          const names = started ? started.data.pub.players.map((p) => p.name) : [];
+          log(
+            'a ready table starts without the phone that went quiet',
+            Boolean(started) && names.length === 4 && names[0] === 'Noah' && names[1] === 'Owen' && names.indexOf('Mia') < 0,
+            names.length ? names.join(', ') : 'still waiting on the quiet master: ' + status()
+          );
+        } finally {
+          clearInterval(beat);
+        }
+      }
+
+      // --------------------------------------------------------------- victory
+
+      const avatar = (colour) =>
+        'data:image/svg+xml;utf8,' +
+        encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="${colour}"/></svg>`
+        );
+
+      // The celebration only exists once a team has every marble home, so a
+      // whole match is played here for real: one message per turn, no bots.
+      async function endGameTests() {
+        heading('End game (screen.html, a team brings every marble home)');
+        const tv = document.getElementById('tv3');
+        await mount(tv, 'screen.html');
+        const w = tv.contentWindow;
+        w.__nicknames = { 31: 'Ada', 32: 'Ben', 33: 'Cy', 34: 'Dee' };
+        // Only the first two devices have a profile picture: the other cards
+        // have to fall back to initials.
+        w.__pictures = { 31: avatar('#f2545b'), 32: avatar('#3d8bfd') };
+        const status = () => w.document.getElementById('status').innerText.replace(/\s+/g, ' ').trim();
+        const victory = () => w.document.getElementById('victory');
+
+        // Phones that never beat would be covered by a bot once the silence
+        // window passes, so the harness beats for all four while it plays.
+        const beat = setInterval(() => {
+          for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ping' });
+        }, 2000);
+
+        w.__fire.connect(31);
+        w.__fire.connect(32);
+        w.__fire.connect(33);
+        w.__fire.connect(34);
+        await waitFor(() => (/4 phones/.test(status()) ? true : null), 3000);
+        for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ready', ready: true });
+
+        const playing = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' ? s : null;
+        }, 3000);
+        log(
+          'four phones start a match with no bots',
+          Boolean(playing) && playing.data.pub.count === 4,
+          playing ? 'board ' + playing.data.pub.count + ': ' + playing.data.pub.players.map((p) => p.name).join(', ') : 'no match'
+        );
+        if (!playing) {
+          clearInterval(beat);
+          return;
+        }
+
+        // Seats are fixed for the whole match, so the latest state per device
+        // gives the device that plays each seat. The log grows to thousands of
+        // messages, so only the new ones are read on each pass.
+        let cursor = 0;
+        let newest = null;
+        const latest = new Map();
+        const readNew = () => {
+          const msgs = w.__fire.messages();
+          for (let i = cursor; i < msgs.length; i += 1) {
+            const m = msgs[i];
+            if (m.data && m.data.t === 'state') {
+              latest.set(m.deviceId, m);
+              newest = m;
+            }
+          }
+          cursor = msgs.length;
+        };
+        readNew();
+        const devices = new Map();
+        for (const [deviceId, m] of latest) {
+          if (m.data.you && m.data.you.seat !== undefined) devices.set(m.data.you.seat, deviceId);
+        }
+
+        // A seven has to be split across seven single steps, and the table's own
+        // validation says what is legal: ask it after every step, exactly like
+        // the phone UI, which is why a hand of nothing but sevens still plays.
+        const playSplit = (deviceId, cardIdx) => {
+          const mineOf = () => latest.get(deviceId);
+          w.__fire.message(deviceId, { t: 'select', cardIdx, key: 'split' });
+          readNew();
+          const view = mineOf();
+          let split = view && view.data.you.split;
+          for (let step = 0; step < 7 && split && split.remaining > 0; step += 1) {
+            const next = Object.keys(split.canAdd || {}).find((id) => split.canAdd[id]);
+            if (!next) break;
+            w.__fire.message(deviceId, { t: 'alloc', alloc: split.alloc.concat(next) });
+            readNew();
+            const after = mineOf();
+            split = after && after.data.you.split;
+            if (!split || !split.valid) return false;
+          }
+          if (!split || !split.complete) return false;
+          w.__fire.message(deviceId, { t: 'play', cardIdx, key: 'split', alloc: split.alloc });
+          return true;
+        };
+
+        let over = null;
+        try {
+          for (let guard = 0; guard < 3000 && !over; guard += 1) {
+            readNew();
+            if (!newest) {
+              await sleep(20);
+              continue;
+            }
+            if (newest.data.pub.phase === 'over') {
+              over = newest;
+              break;
+            }
+            const seat = newest.data.pub.turnSeat;
+            const deviceId = devices.get(seat);
+            const mine = deviceId === undefined ? null : latest.get(deviceId);
+            if (!mine) {
+              await sleep(20);
+              continue;
+            }
+            if (mine.data.you.needAssistChoice) {
+              const mate = (mine.data.you.teammates || [])[0];
+              w.__fire.message(deviceId, { t: 'assist', target: mate ? mate.seat : seat });
+            } else {
+              let played = false;
+              let splitIdx = null;
+              for (const entry of mine.data.you.cards || []) {
+                // A Jack swap has no path, so any keyed option will do.
+                const option = (entry.options || []).find((o) => o.type !== 'split' && o.key);
+                if (option) {
+                  w.__fire.message(deviceId, { t: 'play', cardIdx: entry.idx, key: option.key });
+                  played = true;
+                  break;
+                }
+                if (splitIdx === null && (entry.options || []).some((o) => o.key === 'split')) splitIdx = entry.idx;
+              }
+              if (!played && splitIdx !== null) played = playSplit(deviceId, splitIdx);
+              if (!played) w.__fire.message(deviceId, { t: 'toss' });
+            }
+            await sleep(0);
+          }
+        } finally {
+          clearInterval(beat);
+        }
+        log('a scripted table plays a whole match to a winner', Boolean(over), over ? 'hand ' + over.data.pub.handNumber : 'the match never finished');
+        if (!over) return;
+
+        const team = over.data.pub.winnerTeam;
+        const winners = over.data.pub.players.filter((p) => p.team === team);
+        const shown = await waitFor(() => (victory() && !victory().hidden ? victory() : null), 2000);
+        const cards = [...w.document.querySelectorAll('#victory-winners .winner-card')];
+        const title = w.document.getElementById('victory-title').textContent.trim();
+        const withPicture = winners.filter((p) => p.seat < 2).length;
+        const pictures = cards.filter((c) => c.querySelector('img')).length;
+        const fallbacks = cards.filter((c) => c.querySelector('.winner-fallback')).length;
+        log(
+          'the winning team takes over the screen',
+          Boolean(shown) &&
+            new RegExp(`^TEAM ${team + 1} WINS THE GAME!$`).test(title) &&
+            cards.length === winners.length &&
+            winners.every((p, i) => cards[i].innerText.indexOf(p.name) >= 0),
+          title + ' — ' + cards.map((c) => c.innerText.replace(/\s+/g, ' ').trim()).join(' | ')
+        );
+        log(
+          'each winner card shows their profile picture or initials',
+          pictures === withPicture && fallbacks === winners.length - withPicture,
+          pictures + ' pictures, ' + fallbacks + ' fallbacks, ' + cards.length + ' card(s)'
+        );
+
+        const rows = [...w.document.querySelectorAll('#victory-stats .stat-row')];
+        const expected = over.data.pub.players
+          .slice()
+          .sort((a, b) => (a.team === team ? 0 : 1) - (b.team === team ? 0 : 1) || a.seat - b.seat);
+        const compact = rows.map((r) => r.innerText.replace(/\s+/g, ''));
+        log(
+          'the celebration lists marbles home and Gotchas for every player',
+          rows.length === over.data.pub.players.length &&
+            expected.every(
+              (p, i) =>
+                compact[i].indexOf(p.name) >= 0 &&
+                compact[i].indexOf(`${p.home}HOME`) >= 0 &&
+                compact[i].indexOf(`${p.captures || 0}GOTCHAS`) >= 0
+            ),
+          compact.join(' | ')
+        );
+
+        // One phone voting is not enough; the master's vote sends the table back
+        // to the lobby with its seats intact.
+        w.__fire.message(32, { t: 'rematch', vote: true });
+        const tally = await waitFor(() => {
+          const line = w.document.getElementById('victory-votes').textContent;
+          return /1 of 4/.test(line) ? line : null;
+        }, 1500);
+        log(
+          'a single phone vote does not end the celebration',
+          Boolean(tally) && !victory().hidden,
+          tally || 'no vote was counted'
+        );
+
+        w.__fire.clear();
+        w.__fire.message(31, { t: 'rematch', vote: true });
+        const lobbyBack = await waitFor(() => {
+          const text = status();
+          return victory().hidden && /Lobby/.test(text) ? text : null;
+        }, 3000);
+        const lobbyMsg = w.__fire.messages().find((m) => m.data && m.data.t === 'lobby');
+        log(
+          'the master starts the rematch and the table is back in the lobby',
+          Boolean(lobbyBack) &&
+            /4 phones/.test(lobbyBack) &&
+            Boolean(lobbyMsg) &&
+            lobbyMsg.data.lobby.humans.length === 4 &&
+            lobbyMsg.data.lobby.humans.every((h) => !h.ready),
+          (lobbyBack || 'still on the victory screen') +
+            ' — ' +
+            (lobbyMsg ? lobbyMsg.data.lobby.humans.map((h) => h.name).join(', ') : 'no lobby message')
+        );
+
+        // The same four phones ready again from the lobby: the rematch really is
+        // a fresh match, with the deck, the mercy counters and the marbles reset.
+        for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ready', ready: true });
+        const second = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.handNumber === 1 ? s : null;
+        }, 4000);
+        log(
+          'the rematch starts a clean second match with the same phones',
+          Boolean(second) &&
+            second.data.pub.players.length === 4 &&
+            second.data.pub.players.every((p) => p.home === 0 && p.captures === 0),
+          second
+            ? 'hand ' + second.data.pub.handNumber + ', homes ' + second.data.pub.players.map((p) => p.home).join('/')
+            : 'no second match'
+        );
+      }
+
       // ----------------------------------------------------------------- phone
 
       // A finished player has to choose which teammate to back. The screen only
@@ -491,6 +799,47 @@
           Boolean(beat),
           beat ? beat + ' beats sent so far' : 'no ping in 6 s'
         );
+
+        // Game over: placement, the table stats, and the rematch vote the phone
+        // uses to start the next lobby.
+        const overPlayers = [
+          { seat: 0, name: 'Alice', team: 0, finished: true, home: 4, base: 0, onTrack: 0, inHomeRow: 0, assist: null, handCount: 0, tossed: false, captures: 3 },
+          { seat: 1, name: 'Bob', team: 0, finished: true, home: 4, base: 0, onTrack: 0, inHomeRow: 0, assist: null, handCount: 0, tossed: false, captures: 1 },
+          { seat: 2, name: 'Cy', team: 1, finished: false, home: 2, base: 1, onTrack: 1, inHomeRow: 0, assist: null, handCount: 0, tossed: false, captures: 5 },
+          { seat: 3, name: 'Bot 4', team: 1, finished: false, home: 1, base: 2, onTrack: 1, inHomeRow: 0, assist: null, handCount: 0, tossed: false, captures: 0 },
+        ];
+        w.__fire.clear();
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers },
+          you: { ...assistState.you, needAssistChoice: false, rematch: { votes: 0, total: 4, voted: false, master: true } },
+        });
+        const overText = await waitFor(() => (/VOTE FOR REMATCH/.test(body()) ? body() : null), 1500);
+        const overRows = [...w.document.querySelectorAll('.over-row')];
+        log(
+          'the phone shows its placement and the match stats after the game',
+          Boolean(overText) &&
+            /You finished 1st of 4/.test(overText) &&
+            overRows.length === 4 &&
+            overRows[0].innerText.replace(/\s+/g, '').indexOf('Alice4HOME3GOTCHAS') >= 0,
+          (overText || '').slice(0, 110)
+        );
+
+        const rematchBtn = w.document.querySelector('[data-act="rematch"]');
+        log(
+          'the master gets the rematch and exit buttons',
+          Boolean(rematchBtn) && Boolean(w.document.querySelector('[data-act="exit"]')),
+          rematchBtn ? rematchBtn.textContent.trim() : 'no rematch button'
+        );
+
+        w.__fire.clear();
+        if (rematchBtn) rematchBtn.click();
+        const vote = await waitFor(() => sentOf('rematch').slice(-1)[0], 1000);
+        log(
+          'the rematch button sends the vote to the screen',
+          Boolean(vote),
+          vote ? JSON.stringify(vote.data) : 'nothing sent'
+        );
       }
 
       (async () => {
@@ -498,6 +847,16 @@
           await screenTests();
         } catch (e) {
           log('screen tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await lobbyTests();
+        } catch (e) {
+          log('lobby tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await endGameTests();
+        } catch (e) {
+          log('end game tests ran', false, String(e && e.message ? e.message : e));
         }
         try {
           await phoneTests();
