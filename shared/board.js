@@ -15,8 +15,11 @@ const RADIUS = 80; // corner radius of the base rounded square
 const WAVE = 38; // how far the track wanders in and out of its pocket
 const WAVE_BIAS = 0.28; // pull the wander inward so it never crowds the frame
 const WAVES_PER_SECTION = 2; // two soft bays per player section
-const HOME_START = 56; // first home hole, measured from the track
-const HOME_STEP = 58; // spacing along a home row
+// The home row starts well inside the perimeter so the safe lane reads as its
+// own channel, with a visible gap bridged by a dashed entry spur.
+const HOME_START = 100; // first home hole, measured from the track
+const HOME_STEP = 52; // spacing along a home row
+const MIN_GATE_RADIUS = 120; // last home hole stays clear of the centre plate
 const BASE_ORBIT = 306; // side-room distance from the centre to a base centre
 
 function segments() {
@@ -122,11 +125,9 @@ export function buildBoard(count, trackLength) {
   const { track, spacing, minGap } = buildTrack(count, trackLength);
   const holeRadius = Math.max(10, Math.min(16, minGap * 0.45));
   const marbleRadius = Math.min(minGap * 0.48, holeRadius + 3);
-  const homeLength = HOME_START + (HOME_HOLES - 1) * HOME_STEP;
 
   const starts = [];
-  const homes = [];
-  const bases = [];
+  const launches = [];
   const startIndex = [];
 
   for (let seat = 0; seat < count; seat += 1) {
@@ -140,11 +141,24 @@ export function buildBoard(count, trackLength) {
     const dxRaw = CENTER.x - branch.x;
     const dyRaw = CENTER.y - branch.y;
     const reach = Math.hypot(dxRaw, dyRaw) || 1;
-    const dir = { x: dxRaw / reach, y: dyRaw / reach };
+    launches.push({ seat, startPoint, branch, dir: { x: dxRaw / reach, y: dyRaw / reach }, reach });
+  }
 
+  // One shared row length keeps every gate outside the centre plate: a track
+  // that dips further inward shortens the rows instead of swallowing a gate.
+  const nearest = Math.min(...launches.map((launch) => launch.reach));
+  const homeLength = Math.max(
+    HOME_START,
+    Math.min(HOME_START + (HOME_HOLES - 1) * HOME_STEP, nearest - MIN_GATE_RADIUS)
+  );
+  const homeStep = HOME_HOLES > 1 ? (homeLength - HOME_START) / (HOME_HOLES - 1) : 0;
+
+  const homes = [];
+  const bases = [];
+  for (const { seat, startPoint, branch, dir } of launches) {
     const holes = [];
     for (let i = 0; i < HOME_HOLES; i += 1) {
-      const d = HOME_START + i * HOME_STEP;
+      const d = HOME_START + i * homeStep;
       holes.push({ x: branch.x + dir.x * d, y: branch.y + dir.y * d });
     }
     homes.push(holes);
@@ -195,7 +209,7 @@ export function buildBoard(count, trackLength) {
     holeRadius,
     marbleRadius,
     homeStart: HOME_START,
-    homeStep: HOME_STEP,
+    homeStep,
     homeLength,
     starts,
     homes,

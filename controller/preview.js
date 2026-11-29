@@ -199,7 +199,7 @@ export function drawPreview(canvas, state) {
         c.lineWidth = 1.8 * px;
         c.stroke();
         c.fillStyle = '#ffffff';
-        c.font = `700 ${11 * px}px "Trebuchet MS", sans-serif`;
+        c.font = `700 ${11 * px}px Orbitron, "Trebuchet MS", sans-serif`;
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.fillText(String(chosen.path.length), end.x, end.y + px);

@@ -11,6 +11,8 @@ const SUIT_SYMBOL = { S: '\u2660', H: '\u2665', D: '\u2666', C: '\u2663' };
 let airconsole = null;
 let pub = null;
 let you = null;
+// Set while the match is still being configured; the game state arrives later.
+let lobby = null;
 let sel = { cardIdx: null, cardId: null, key: null };
 let alloc = [];
 let errorText = '';
@@ -80,7 +82,23 @@ async function connect() {
   airconsole = new window.AirConsole();
   airconsole.onMessage = (from, data) => {
     if (!data || typeof data !== 'object') return;
+    if (data.t === 'lobby') {
+      lobby = data.lobby;
+      pub = null;
+      you = data.you;
+      sel = { cardIdx: null, cardId: null, key: null };
+      alloc = [];
+      jackMode = null;
+      swapMine = null;
+      if (helloTimer) {
+        clearInterval(helloTimer);
+        helloTimer = null;
+      }
+      render();
+      return;
+    }
     if (data.t === 'state') {
+      lobby = null;
       pub = data.pub;
       you = data.you;
       if (helloTimer) {
@@ -383,11 +401,14 @@ function renderTurn() {
     topbar(`Hand ${pub.handNumber}`, true) +
     (you.needAssistChoice ? assistHtml() : '') +
     (you.canToss
-      ? `<div class="waiting">No legal move with these cards.<br><b>You must throw in your hand.</b></div>` +
-        `<button class="toss" data-act="toss">Throw in Hand<small>discard all ${you.hand.length} cards and skip the rest of this hand</small></button>`
-      : `<div class="section-title">Your hand</div>` +
-        `<div class="hand ${sel.cardIdx !== null ? 'has-selection' : ''}" style="--focus:${colorOf(you.seat)}">${hand}</div>` +
-        previewHtml() +
+      ? `<div class="no-moves">No legal moves available with these cards</div>`
+      : `<div class="section-title">Your hand</div>`) +
+    // The hand stays on screen when it is locked, so the player can study what
+    // they are about to throw away; only the muted styling says "not playable".
+    `<div class="hand ${sel.cardIdx !== null && !you.canToss ? 'has-selection' : ''} ${you.canToss ? 'locked' : ''}" style="--focus:${colorOf(you.seat)}">${hand}</div>` +
+    (you.canToss
+      ? `<button class="toss" data-act="toss">Throw in Hand<small>discard all ${you.hand.length} cards and skip the rest of this hand</small></button>`
+      : previewHtml() +
         optionsHtml(cardEntry) +
         `<button class="primary" data-act="confirm" ${canConfirm ? '' : 'disabled'}>Confirm</button>`) +
     scoreboard() +
@@ -417,11 +438,49 @@ function renderWaiting() {
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
+function masterName() {
+  const master = (lobby && lobby.humans ? lobby.humans : []).find((p) => p.master);
+  return master ? master.name : 'The master';
+}
+
 function renderLobby() {
+  const humans = lobby.humans || [];
+  const bots = lobby.bots || 0;
+  const board = lobby.boardSize;
+  const readyCount = humans.filter((p) => p.ready).length;
+  const modeButton = (mode, title, sub) =>
+    `<button class="lobby-opt ${lobby.mode === mode ? 'on' : ''}" data-act="mode" data-mode="${mode}">` +
+    `<span class="t">${title}</span><span class="s">${sub}</span></button>`;
+
+  const setup = you.isMaster
+    ? `<div class="section-title">Board size</div><div class="lobby-options">` +
+      modeButton('auto', 'Auto-Detect Board', '4 players with 1-4 phones &middot; 6 players with 5-6') +
+      modeButton('six', 'Force 6-Player Board', 'Always 6 players, empty seats filled by bots') +
+      `</div>`
+    : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`;
+
+  const rows = humans
+    .map(
+      (p) =>
+        `<div class="lobby-row ${p.ready ? 'ready' : ''}">` +
+        `<span class="chip" style="background:${colorOf(p.seat)}"></span>` +
+        `<span class="name">${escapeHtml(p.name)}${p.master ? ' &middot; host' : ''}</span>` +
+        `<span class="state">${p.ready ? 'Ready' : 'Waiting'}</span></div>`
+    )
+    .join('');
+
   root.innerHTML =
-    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">Waiting for the game to start</div></div>` +
-    `<div class="badge">Lobby</div></div>` +
-    `<div class="waiting">Connected. The screen starts the game with 4 or 6 controllers.</div>`;
+    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">${you.isMaster ? 'You are the master' : 'Lobby'}</div></div>` +
+    `<div class="badge ${you.ready ? 'turn' : ''}">${you.ready ? 'Ready' : 'Lobby'}</div></div>` +
+    `<div class="lobby-board"><b>${board}-player board</b>` +
+    `<span>${humans.length} phone${humans.length === 1 ? '' : 's'}` +
+    (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
+    ` &middot; ${lobby.mode === 'six' ? 'forced six' : 'auto-detect'}</span></div>` +
+    setup +
+    `<div class="section-title">Players &middot; ${readyCount}/${humans.length} ready</div>` +
+    `<div class="lobby-list">${rows}</div>` +
+    `<button class="ready-btn ${you.ready ? 'on' : ''}" data-act="ready">${you.ready ? 'Ready \u2713 \u2014 tap to cancel' : 'Ready'}</button>` +
+    `<div class="lobby-foot">${you.ready ? 'Waiting for the other phones\u2026' : 'Cards are dealt once every phone is ready.'}</div>`;
 }
 
 function renderOver() {
@@ -434,6 +493,10 @@ function renderOver() {
 }
 
 function render() {
+  if (lobby) {
+    renderLobby();
+    return;
+  }
   if (!pub || !you) {
     if (!root.querySelector('.loading')) {
       root.innerHTML = '<div class="loading">Connecting to the screen&hellip;</div>';
@@ -446,10 +509,6 @@ function render() {
   }
   if (you.needAssistChoice) {
     root.innerHTML = topbar('Home', false) + assistHtml() + scoreboard();
-    return;
-  }
-  if (pub.handNumber === 0) {
-    renderLobby();
     return;
   }
   if (!you.isTurn) {
@@ -465,6 +524,20 @@ root.addEventListener('click', (event) => {
   const target = event.target.closest('[data-act]');
   if (!target || !you) return;
   const act = target.getAttribute('data-act');
+
+  if (act === 'mode' && lobby) {
+    lobby.mode = target.getAttribute('data-mode') === 'six' ? 'six' : 'auto';
+    render();
+    send({ t: 'mode', mode: lobby.mode });
+    return;
+  }
+
+  if (act === 'ready' && lobby) {
+    you.ready = !you.ready;
+    render();
+    send({ t: 'ready', ready: you.ready });
+    return;
+  }
 
   if (act === 'card') {
     const idx = Number(target.getAttribute('data-idx'));

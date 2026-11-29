@@ -56,7 +56,9 @@ let game = null;
 let board = null;
 let boardCanvas = null;
 let paused = false;
-let countdownEnds = 0;
+// Lobby configuration, driven by the master phone before the match starts.
+let lobbyMode = 'auto'; // 'auto' | 'six'
+let connectSeq = 0; // order of connection, so the first human keeps the master
 let visual = {};
 let tweens = [];
 // The marble the acting phone is currently pointing at. Only its current slot
@@ -65,7 +67,6 @@ let focusMarble = null;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 let demoRunning = false;
 let botTimer = null;
-const LOBBY_DELAY = 12000;
 
 // ------------------------------------------------------------------ helpers
 
@@ -79,6 +80,17 @@ function rgba(hex, alpha) {
 
 function colorOf(seat) {
   return COLORS[seat % COLORS.length];
+}
+
+// Lighten a seat colour toward white; the home row fades up with it.
+function lighten(hex, t) {
+  const h = hex.replace('#', '');
+  const k = Math.max(0, Math.min(1, t));
+  const parts = [0, 2, 4].map((i) => {
+    const v = parseInt(h.slice(i, i + 2), 16);
+    return Math.round(v + (255 - v) * k).toString(16).padStart(2, '0');
+  });
+  return `#${parts.join('')}`;
 }
 
 function marbleInfo(id) {
@@ -144,7 +156,6 @@ async function boot() {
       );
     }
   }
-  evaluateLobby();
   updatePanel();
   requestAnimationFrame(frame);
 }
@@ -183,18 +194,19 @@ function handleConnect(deviceId) {
     rec = {
       deviceId,
       seat: seats.length,
-      name: (airconsole.getNickname(deviceId) || '').trim() || `Player ${seats.length + 1}`,
+      name: (airconsole.getNickname(deviceId) || '').trim() || `Guest ${connectSeq + 1}`,
       online: true,
       bot: false,
+      ready: false,
+      seq: connectSeq++,
     };
     seats.push(rec);
     repackSeats();
-    // Give late joiners a fresh window before the match starts.
-    countdownEnds = performance.now() + LOBBY_DELAY;
   }
   rec.online = true;
-  pushLobbyState(deviceId);
-  evaluateLobby();
+  // A phone that drops and rejoins confirms again before the match starts.
+  rec.ready = false;
+  sendLobbyTo(deviceId);
   sendAll();
 }
 
@@ -202,29 +214,61 @@ function handleDisconnect(deviceId) {
   const rec = seats.find((s) => s.deviceId === deviceId);
   if (!rec) return;
   rec.online = false;
+  rec.ready = false;
   if (!game) repackSeats();
   updatePause();
-  evaluateLobby();
   sendAll();
 }
 
-function evaluateLobby() {
-  if (game) return;
-  const live = liveSeats().length;
-  if (live >= 1) {
-    if (!countdownEnds) countdownEnds = performance.now() + LOBBY_DELAY;
-  } else {
-    countdownEnds = 0;
-  }
-  updatePanel();
+// The first connected human is the master. If they drop, the next phone in
+// connection order takes the lobby over.
+function masterSeat() {
+  const live = liveSeats();
+  if (live.length === 0) return null;
+  return live.reduce((best, rec) => (rec.seq < best.seq ? rec : best), live[0]).seat;
 }
 
-// Any mix of 1-6 phones starts a full match: 1-4 phones fill a 4 player game,
-// 5-6 phones fill a 6 player game, and every empty seat becomes a bot.
+function lobbyBoardSize() {
+  if (lobbyMode === 'six') return 6;
+  return liveSeats().length <= 4 ? 4 : 6;
+}
+
+function allReady() {
+  const live = liveSeats();
+  return live.length > 0 && live.every((rec) => rec.ready);
+}
+
+// Every connected phone has to press Ready; the master's board choice decides
+// how many of the seats are played by bots.
+function beginIfReady() {
+  if (!allReady()) return false;
+  return beginGame();
+}
+
+function lobbyPayload() {
+  const live = liveSeats();
+  const size = lobbyBoardSize();
+  const master = masterSeat();
+  return {
+    mode: lobbyMode,
+    boardSize: size,
+    bots: Math.max(0, size - live.length),
+    masterSeat: master,
+    humans: live.map((rec) => ({
+      seat: rec.seat,
+      name: rec.name,
+      ready: Boolean(rec.ready),
+      master: rec.seat === master,
+    })),
+  };
+}
+
+// Every phone asks for a board; 1-4 phones fill a 4 player game, 5-6 fill a
+// 6 player game, unless the master forces the six player board.
 function beginGame() {
   const live = liveSeats().slice(0, 6);
   if (live.length === 0) return false;
-  startMatch(live, live.length <= 4 ? 4 : 6);
+  startMatch(live, lobbyBoardSize());
   return true;
 }
 
@@ -233,7 +277,6 @@ function startMatch(live, count) {
   for (let i = seats.length; i < count; i += 1) {
     seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
   }
-  countdownEnds = 0;
   paused = false;
   focusMarble = null;
   game = createGame(count, seats.map((s) => s.name));
@@ -259,7 +302,6 @@ function resetToLobby() {
   game = null;
   board = null;
   boardCanvas = null;
-  countdownEnds = 0;
   paused = false;
   demoRunning = false;
   focusMarble = null;
@@ -268,12 +310,12 @@ function resetToLobby() {
     botTimer = null;
   }
   seats = seats.filter((s) => !s.bot);
+  for (const rec of seats) rec.ready = false;
   if (demoMode) {
     startDemo(demoParam);
     return;
   }
   repackSeats();
-  evaluateLobby();
   sendAll();
 }
 
@@ -311,36 +353,30 @@ function sendStateTo(deviceId) {
   });
 }
 
-// Minimal state so a freshly joined phone can show the lobby instead of
-// hanging on "connecting".
-function pushLobbyState(deviceId) {
+// The lobby is its own little state, so a phone never has to pretend a match
+// is running while everyone is still getting ready.
+function sendLobbyTo(deviceId) {
   if (!airconsole || game) return;
-  const rec = seats.find((s) => s.deviceId === deviceId);
-  if (!rec) return;
+  const rec = seats.find((s) => s.deviceId === deviceId && !s.bot);
+  if (!rec || !rec.online) return;
   airconsole.message(deviceId, {
-    t: 'state',
-    pub: { phase: 'lobby', handNumber: 0, handSize: 0, turnSeat: 0, winnerTeam: null, players: [] },
+    t: 'lobby',
+    lobby: lobbyPayload(),
     you: {
       seat: rec.seat,
       name: rec.name,
-      team: rec.seat % 2,
-      finished: false,
-      isTurn: false,
-      controlSeat: null,
-      controlName: null,
-      hand: [],
-      cards: [],
-      canToss: false,
-      mercy: false,
-      assist: null,
-      needAssistChoice: false,
-      teammates: [],
-      selection: null,
-      split: null,
-      handNumber: 0,
-      handSize: 0,
+      isMaster: rec.seat === masterSeat(),
+      ready: Boolean(rec.ready),
     },
   });
+}
+
+function sendLobbyAll() {
+  if (!airconsole || game) return;
+  for (const rec of seats) {
+    if (rec.bot || !rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
+    sendLobbyTo(rec.deviceId);
+  }
 }
 
 function sendAll() {
@@ -352,6 +388,8 @@ function sendAll() {
       if (rec.seat >= game.count) continue;
       airconsole.message(rec.deviceId, { t: 'state', pub, you: personalView(game, rec.seat) });
     }
+  } else if (!game) {
+    sendLobbyAll();
   }
   updatePanel();
   updatePause();
@@ -374,10 +412,23 @@ function handleMessage(deviceId, data) {
   const rec = seats.find((s) => s.deviceId === deviceId);
   if (data.t === 'hello') {
     if (game) sendStateTo(deviceId);
-    else pushLobbyState(deviceId);
+    else sendLobbyTo(deviceId);
     return;
   }
-  if (!rec || rec.bot || !game) return;
+  if (!rec || rec.bot) return;
+
+  if (!game) {
+    if (data.t === 'ready') {
+      rec.ready = Boolean(data.ready);
+      if (!beginIfReady()) sendAll();
+    } else if (data.t === 'mode') {
+      if (rec.seat !== masterSeat()) return;
+      lobbyMode = data.mode === 'six' ? 'six' : 'auto';
+      sendAll();
+    }
+    return;
+  }
+
   if (rec.seat >= game.count) return;
   if (paused || game.phase === 'over') return;
 
@@ -571,10 +622,61 @@ function renderStatic() {
   c.strokeStyle = 'rgba(255,255,255,0.07)';
   c.stroke();
 
-  c.fillStyle = 'rgba(255,210,87,0.35)';
-  c.font = '700 22px "Trebuchet MS", sans-serif';
+  // The centre plate sits at a deliberate angle so it never lines up with the
+  // rigid quadrant axes of the track.
+  c.save();
+  c.translate(500, 500);
+  c.rotate((-20 * Math.PI) / 180);
+  c.fillStyle = 'rgba(255,210,87,0.4)';
+  c.font = '700 22px Orbitron, "Trebuchet MS", sans-serif';
   c.textAlign = 'center';
-  c.fillText('GOTCHA', 500, 508);
+  c.fillText('GOTCHA', 0, 8);
+  c.restore();
+}
+
+// A dashed, glowing connector with two chevrons. The base entry rail and the
+// pushed-in home row both use it, so the two read as the same visual idiom.
+function drawEntryLink(from, to, color, active) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 12) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = rgba(color, 0.16);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.setLineDash([12, 10]);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = rgba(color, active ? 0.85 : 0.66);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (const t of [0.52, 0.8]) {
+    const ax = from.x + dx * t;
+    const ay = from.y + dy * t;
+    const size = 8;
+    ctx.beginPath();
+    ctx.moveTo(ax - ux * size + px * size, ay - uy * size + py * size);
+    ctx.lineTo(ax + ux * size, ay + uy * size);
+    ctx.lineTo(ax - ux * size - px * size, ay - uy * size - py * size);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = rgba(color, active ? 1 : 0.78);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawSeatDecorations(now) {
@@ -595,59 +697,27 @@ function drawSeatDecorations(now) {
 
     // Entry rail: keeps the side-room base visually tied to its start spot
     // without cutting through the home lane or reading as part of the track.
-    const railFrom = {
-      x: base.center.x + base.entry.x * 58,
-      y: base.center.y + base.entry.y * 58,
-    };
-    const railTo = {
-      x: start.x - base.entry.x * (holeR + 18),
-      y: start.y - base.entry.y * (holeR + 18),
-    };
-    const railLength = Math.hypot(railTo.x - railFrom.x, railTo.y - railFrom.y);
-    if (railLength > 12) {
-      ctx.save();
-      ctx.globalAlpha = edgeAlpha;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(railFrom.x, railFrom.y);
-      ctx.lineTo(railTo.x, railTo.y);
-      ctx.lineWidth = 12;
-      ctx.strokeStyle = rgba(color, 0.16);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(railFrom.x, railFrom.y);
-      ctx.lineTo(railTo.x, railTo.y);
-      ctx.setLineDash([12, 10]);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = rgba(color, active ? 0.85 : 0.66);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // Chevrons point at the start spot, the way the marble will travel.
-      const perp = { x: -base.entry.y, y: base.entry.x };
-      for (const t of [0.52, 0.8]) {
-        const at = {
-          x: railFrom.x + (railTo.x - railFrom.x) * t,
-          y: railFrom.y + (railTo.y - railFrom.y) * t,
-        };
-        const size = 8;
-        ctx.beginPath();
-        ctx.moveTo(at.x - base.entry.x * size + perp.x * size, at.y - base.entry.y * size + perp.y * size);
-        ctx.lineTo(at.x + base.entry.x * size, at.y + base.entry.y * size);
-        ctx.lineTo(at.x - base.entry.x * size - perp.x * size, at.y - base.entry.y * size - perp.y * size);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = rgba(color, active ? 1 : 0.78);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Home lane: a long, bold, glowing colour channel running all the way to
-    // the inner gate. This is the visual endpoint of the whole quadrant.
     ctx.save();
-    ctx.globalAlpha = fillAlpha;
+    ctx.globalAlpha = edgeAlpha;
+    drawEntryLink(
+      { x: base.center.x + base.entry.x * 58, y: base.center.y + base.entry.y * 58 },
+      { x: start.x - base.entry.x * (holeR + 18), y: start.y - base.entry.y * (holeR + 18) },
+      color,
+      active
+    );
+    ctx.restore();
+
+    // Home lane: the row is pushed inward, so a dashed spur bridges the gap
+    // from the perimeter hole to the top of the safe channel.
+    ctx.save();
+    ctx.globalAlpha = edgeAlpha;
     ctx.translate(branch.x, branch.y);
     ctx.rotate(laneAngle);
-    const laneFrom = 16;
+    drawEntryLink({ x: holeR + 6, y: 0 }, { x: board.homeStart - holeR - 8, y: 0 }, color, active);
+
+    // The channel itself: a long, bold, glowing colour run to the inner gate.
+    ctx.globalAlpha = fillAlpha;
+    const laneFrom = board.homeStart - holeR - 12;
     const laneTo = board.homeLength + 22;
     roundRect(ctx, laneFrom, -laneW / 2, laneTo - laneFrom, laneW, laneW / 2);
     const laneGrad = ctx.createLinearGradient(laneFrom, 0, laneTo, 0);
@@ -704,24 +774,41 @@ function drawSeatDecorations(now) {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Home holes: dark sockets on the lane, the gate lit up as the goal.
+    // Home holes: each socket lights up a step brighter than the last, so the
+    // row itself shows the climb toward the centre gate.
     for (let i = 0; i < HOME_HOLES; i += 1) {
       const hole = board.homes[seat][i];
       const gate = i === HOME_HOLES - 1;
       const radius = gate ? holeR + 8 : holeR * 0.96;
+      const climb = HOME_HOLES > 1 ? i / (HOME_HOLES - 1) : 1;
+      const lit = lighten(color, 0.05 + 0.6 * climb);
       ctx.save();
       ctx.globalAlpha = fillAlpha;
       if (gate) {
-        ctx.shadowColor = rgba(color, 1);
-        ctx.shadowBlur = active ? 28 + 16 * pulse : 22;
+        ctx.shadowColor = rgba(lit, 1);
+        ctx.shadowBlur = active ? 30 + 18 * pulse : 24;
       }
       ctx.beginPath();
       ctx.arc(hole.x, hole.y, radius, 0, TAU);
-      ctx.fillStyle = gate ? rgba(color, 0.82) : '#0b1119';
+      if (gate) {
+        ctx.fillStyle = rgba(lit, 0.92);
+      } else {
+        const holeGrad = ctx.createRadialGradient(
+          hole.x,
+          hole.y - radius * 0.35,
+          radius * 0.12,
+          hole.x,
+          hole.y,
+          radius
+        );
+        holeGrad.addColorStop(0, rgba(lit, 0.42 + 0.5 * climb));
+        holeGrad.addColorStop(1, rgba(color, 0.12 + 0.34 * climb));
+        ctx.fillStyle = holeGrad;
+      }
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.lineWidth = gate ? 4 : 2.6;
-      ctx.strokeStyle = gate ? '#ffffff' : rgba(color, 0.98);
+      ctx.lineWidth = gate ? 4 : 2.2 + climb * 1.4;
+      ctx.strokeStyle = gate ? '#ffffff' : rgba(lit, 0.6 + 0.4 * climb);
       ctx.stroke();
       if (gate) {
         ctx.beginPath();
@@ -812,7 +899,7 @@ function drawSeatDecorations(now) {
     const labelY = base.center.y + (inward.y / inwardLen) * 88 + 5;
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
-    ctx.font = '700 15px "Trebuchet MS", sans-serif';
+    ctx.font = '700 13px Orbitron, "Trebuchet MS", sans-serif';
     ctx.textAlign = 'center';
     const label = player.name.slice(0, 12);
     const labelW = ctx.measureText(label).width;
@@ -959,50 +1046,149 @@ function planOf(controlSeat, option) {
   return null;
 }
 
+function clipName(text, max) {
+  const value = String(text || '');
+  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
+}
+
+// The lobby is the game's front door: one card per human, lit once that player
+// is ready, plus the bot seats waiting to be filled.
 function drawLobby(now) {
-  const live = liveSeats().length;
-  const count = live === 0 ? 0 : live <= 4 ? 4 : 6;
+  const live = liveSeats();
+  const size = lobbyBoardSize();
+  const master = masterSeat();
+  const ready = live.filter((rec) => rec.ready).length;
+
   ctx.save();
-  ctx.translate(0, 0);
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.textAlign = 'center';
-  ctx.font = '700 62px "Trebuchet MS", sans-serif';
-  ctx.fillText('GOTCHA', 500, 424);
-  ctx.font = '400 24px "Trebuchet MS", sans-serif';
-  ctx.fillStyle = 'rgba(200,215,235,0.85)';
+
+  ctx.fillStyle = 'rgba(255,210,87,0.97)';
+  ctx.font = '700 74px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillText('GOTCHA', 500, 238);
+  ctx.font = '600 18px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(150,175,205,0.85)';
+  ctx.fillText('MARBLE BOARD GAME  \u00b7  4 OR 6 PLAYERS', 500, 274);
+
+  ctx.font = '700 27px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#e7eef9';
+  ctx.fillText(lobbyMode === 'six' ? 'FORCE 6-PLAYER BOARD' : 'AUTO-DETECT BOARD', 500, 344);
+
+  const bots = Math.max(0, size - live.length);
+  ctx.font = '400 19px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(160,182,208,0.85)';
   ctx.fillText(
-    count
-      ? `${count}-player match · ${live} phone${live === 1 ? '' : 's'} + ${count - live} bot${count - live === 1 ? '' : 's'}`
-      : 'Waiting for the first controller…',
+    live.length
+      ? `${size}-player match \u00b7 ${live.length} phone${live.length === 1 ? '' : 's'}` +
+          (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '')
+      : 'Waiting for the first controller\u2026',
     500,
-    472
+    378
   );
-  ctx.font = '400 18px "Trebuchet MS", sans-serif';
-  ctx.fillStyle = 'rgba(160,180,205,0.75)';
-  ctx.fillText('Join with the AirConsole app — empty seats fill with bots', 500, 510);
 
-  for (let i = 0; i < live; i += 1) {
-    const seat = liveSeats()[i].seat;
-    const x = 500 - (live - 1) * 34 + i * 68;
-    ctx.beginPath();
-    ctx.arc(x, 560, 16, 0, TAU);
-    ctx.fillStyle = rgba(colorOf(seat), 0.9);
-    ctx.fill();
+  const cards = live.slice(0, size).map((rec) => ({
+    name: rec.name,
+    ready: Boolean(rec.ready),
+    color: colorOf(rec.seat),
+    master: rec.seat === master,
+    bot: false,
+  }));
+  while (cards.length < size) {
+    const i = cards.length;
+    cards.push({ name: `Bot ${i + 1}`, ready: true, color: colorOf(i), master: false, bot: true });
   }
 
-  if (countdownEnds) {
-    const left = Math.max(0, Math.ceil((countdownEnds - now) / 1000));
-    ctx.font = '700 30px "Trebuchet MS", sans-serif';
-    ctx.fillStyle = '#ffd257';
-    ctx.fillText(`Starting in ${left}…`, 500, 630);
+  const w = 246;
+  const h = 126;
+  const gapX = 26;
+  const gapY = 22;
+  const top = 424;
+  const pulse = 0.66 + 0.22 * Math.sin(now / 430);
+
+  for (let row = 0; row < Math.ceil(cards.length / 3); row += 1) {
+    const items = cards.slice(row * 3, row * 3 + 3);
+    const rowWidth = items.length * w + (items.length - 1) * gapX;
+    const x0 = 500 - rowWidth / 2;
+    const y = top + row * (h + gapY);
+    items.forEach((item, i) => {
+      const x = x0 + i * (w + gapX);
+      roundRect(ctx, x, y, w, h, 16);
+      ctx.fillStyle = item.bot
+        ? 'rgba(120,150,190,0.04)'
+        : item.ready
+          ? 'rgba(255,210,87,0.09)'
+          : 'rgba(120,150,190,0.07)';
+      ctx.fill();
+      ctx.lineWidth = item.ready && !item.bot ? 2.5 : 1.5;
+      ctx.strokeStyle = item.bot
+        ? 'rgba(120,150,190,0.16)'
+        : item.ready
+          ? `rgba(255,210,87,${pulse})`
+          : 'rgba(120,150,190,0.3)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x + 28, y + 38, 9, 0, TAU);
+      ctx.fillStyle = item.bot ? 'rgba(150,170,195,0.32)' : item.color;
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.font = '700 18px Orbitron, "Trebuchet MS", sans-serif';
+      ctx.fillStyle = item.bot ? 'rgba(200,215,235,0.45)' : '#eaf1fb';
+      ctx.fillText(clipName(item.name, 11), x + 48, y + 45);
+
+      if (item.master) {
+        ctx.font = '700 11px Orbitron, "Trebuchet MS", sans-serif';
+        ctx.fillStyle = 'rgba(255,210,87,0.9)';
+        ctx.fillText('MASTER', x + 48, y + 64);
+      }
+
+      ctx.font = '700 12px Orbitron, "Trebuchet MS", sans-serif';
+      ctx.fillStyle = item.bot
+        ? 'rgba(150,170,195,0.5)'
+        : item.ready
+          ? 'rgba(255,210,87,0.95)'
+          : 'rgba(150,170,195,0.75)';
+      ctx.fillText(item.bot ? 'BOT \u00b7 AUTO' : item.ready ? 'READY' : 'WAITING', x + 20, y + h - 20);
+
+      if (!item.bot) {
+        ctx.beginPath();
+        ctx.arc(x + w - 26, y + h - 25, 5, 0, TAU);
+        ctx.fillStyle = item.ready ? '#ffd257' : 'rgba(120,150,190,0.35)';
+        ctx.fill();
+      }
+      ctx.textAlign = 'center';
+    });
   }
+
+  const rows = Math.ceil(cards.length / 3);
+  const bottom = top + rows * (h + gapY) - gapY;
+
+  ctx.font = '700 25px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = allReady() ? '#ffd257' : 'rgba(225,235,248,0.9)';
+  ctx.fillText(
+    live.length === 0
+      ? 'Open the AirConsole app on your phone'
+      : allReady()
+        ? 'All phones ready \u2014 starting\u2026'
+        : `${ready} of ${live.length} phone${live.length === 1 ? '' : 's'} ready`,
+    500,
+    bottom + 74
+  );
+
+  ctx.font = '400 17px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(150,170,195,0.72)';
+  ctx.fillText(
+    master === null
+      ? 'Join with the AirConsole app \u2014 the first phone becomes the master'
+      : `${seats[master].name} is the master \u00b7 sets the board on their phone`,
+    500,
+    bottom + 104
+  );
+
   ctx.restore();
 }
 
 function frame(now) {
-  if (countdownEnds && !game && now >= countdownEnds) {
-    if (!beginGame()) countdownEnds = 0;
-  }
   applyTweens(now);
 
   const width = canvas.clientWidth;
@@ -1041,27 +1227,35 @@ function frame(now) {
 
 function updatePanel() {
   if (!game) {
-    const live = liveSeats().length;
-    const count = live === 0 ? 0 : live <= 4 ? 4 : 6;
+    const live = liveSeats();
+    const size = lobbyBoardSize();
+    const bots = Math.max(0, size - live.length);
+    const master = masterSeat();
+    const ready = live.filter((rec) => rec.ready).length;
     panelStatus.innerHTML =
-      `<b>Lobby</b><br>${live} phone${live === 1 ? '' : 's'} connected` +
-      (count
-        ? ` &middot; ${count}-player match with ${count - live} bot${count - live === 1 ? '' : 's'}<br>`
-        : '.<br>') +
-      (countdownEnds ? 'Starting shortly&hellip;' : 'Join with 1-6 phones; empty seats become bots.');
+      `<b>Lobby</b> &middot; ${lobbyMode === 'six' ? 'forced 6-player' : 'auto-detect'} board<br>` +
+      `${size} players &middot; ${live.length} phone${live.length === 1 ? '' : 's'}` +
+      (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
+      '<br>' +
+      (live.length
+        ? `Ready ${ready}/${live.length}` +
+          (master === null ? '' : `<br>Master: <b>${escapeHtml(seats[master].name)}</b>`)
+        : 'Waiting for the first controller.');
     panelPlayers.innerHTML = seats
+      .filter((s) => !s.bot)
       .map(
         (s) =>
-          `<div class="player"><span class="chip" style="background:${colorOf(s.seat)}"></span>` +
-          `<span class="name">${escapeHtml(s.name)}</span></div>`
+          `<div class="player ${s.ready ? 'ready' : ''} ${s.seat === master ? 'master' : ''}">` +
+          `<span class="chip" style="background:${colorOf(s.seat)}"></span>` +
+          `<span class="name">${escapeHtml(s.name)}</span>` +
+          (s.seat === master ? '<span class="tag">host</span>' : '') +
+          `<span class="state">${s.ready ? 'ready' : 'waiting'}</span></div>`
       )
       .join('');
-    panelLog.innerHTML = '<div>Open the AirConsole app and join with your phone.</div>';
-    panelActions.innerHTML =
-      (live ? '<button class="gold" id="startnow">Start now</button>' : '') +
-      '<button id="demo4">4p demo</button><button id="demo6">6p demo</button>';
-    const start = document.getElementById('startnow');
-    if (start) start.onclick = () => beginGame();
+    panelLog.innerHTML =
+      '<div>Join with the AirConsole app, then tap Ready on your phone.</div>' +
+      '<div>The master chooses the board size from their phone.</div>';
+    panelActions.innerHTML = '<button id="demo4">4p demo</button><button id="demo6">6p demo</button>';
     const d4 = document.getElementById('demo4');
     const d6 = document.getElementById('demo6');
     if (d4) d4.onclick = () => startDemo(4);
@@ -1221,5 +1415,13 @@ function botStep() {
 window.addEventListener('resize', () => {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
 });
+
+// The board is drawn once with canvas text, so repaint it when the display
+// face finishes loading.
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    boardCanvas = null;
+  });
+}
 
 boot();

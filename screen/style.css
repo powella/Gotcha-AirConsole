@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('../fonts/orbitron-latin.woff2') format('woff2');
+}
+
 :root {
   --bg: #070a10;
   --panel: #0e131c;
@@ -5,6 +13,7 @@
   --text: #e7eef9;
   --muted: #8496ad;
   --gold: #ffd257;
+  --display: 'Orbitron', 'Trebuchet MS', sans-serif;
 }
 
 * {
@@ -61,14 +70,15 @@ body {
 
 .logo {
   font-size: 26px;
-  letter-spacing: 7px;
+  letter-spacing: 4px;
   color: var(--gold);
   font-weight: 700;
 }
 
 .tagline {
-  font-size: 11px;
-  letter-spacing: 1.4px;
+  font-size: 8.5px;
+  letter-spacing: 1.2px;
+  line-height: 1.6;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -78,8 +88,8 @@ body {
   background: #0b1017;
   border-radius: 10px;
   padding: 10px 12px;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.6;
   color: #c9d7e8;
 }
 
@@ -127,6 +137,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
 }
 
 .tag {
@@ -143,6 +154,28 @@ body {
 .player .dots {
   display: flex;
   gap: 3px;
+}
+
+.player .state {
+  margin-left: auto;
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.player.ready {
+  border-color: rgba(255, 210, 87, 0.35);
+  background: #141a10;
+}
+
+.player.ready .state {
+  color: var(--gold);
+}
+
+.player.master .name {
+  color: var(--gold);
 }
 
 .dot {
@@ -226,6 +259,18 @@ button.gold {
   color: var(--muted);
   line-height: 1.6;
   font-size: 14px;
+}
+
+/* Arcade display face for the brand, the turn ticker and the scoreboard. */
+.logo,
+.tagline,
+.status,
+.player .name,
+.player .state,
+.tag,
+.overlay-card h2,
+.actions button {
+  font-family: var(--display);
 }
 
 @media (max-width: 900px), (orientation: portrait) {
