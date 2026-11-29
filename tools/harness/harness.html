@@ -145,6 +145,18 @@
         const w = tv.contentWindow;
         w.__nicknames = { 11: 'Alice', 12: 'Bob', 13: 'Dana', 14: 'Eve', 15: 'Frank', 16: 'Bob' };
 
+        const bootText = await waitFor(() => {
+          const text = w.document.getElementById('log').innerText;
+          return /^\d\d:\d\d:\d\d screen build \d{4}-\d\d-\d\d/m.test(text) ? text : null;
+        }, 2000);
+        log(
+          'the panel shows the build stamp on boot',
+          Boolean(bootText),
+          (bootText || '')
+            .split('\n')
+            .find((line) => /screen build/.test(line)) || 'no build line in the panel'
+        );
+
         w.__fire.connect(11);
         w.__fire.connect(12);
 

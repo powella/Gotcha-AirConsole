@@ -3,6 +3,7 @@
 
 import { createGame, playOption, tossHand, chooseAssist, personalView, controlSeatOf } from '../shared/engine.js';
 import { findSplitAlloc, hasAnyMove } from '../shared/rules.js';
+import { restorableSeat } from '../shared/seats.js';
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -106,4 +107,23 @@ console.log('turns played  :', totalTurns);
 console.log('captures      :', totalCaptures);
 console.log('hands max     :', maxHands);
 console.log('sample        :', JSON.stringify(runs.slice(0, 2).map((r) => ({ count: r.count, stats: r.stats, hands: r.handNumber }))));
+// Seat reclaim after a phone suspend: only a real nickname that points at
+// exactly one offline seat may take that seat back.
+const seated = (seat, name, bot = true, online = false, deviceId = null) => ({ seat, name, bot, online, deviceId });
+const reclaimCases = [
+  ['unique match', [seated(0, 'Alice'), seated(1, 'Bob', false, true, 12)], 4, 'alice', 0],
+  ['two seats share the name', [seated(0, 'Alice'), seated(1, 'Alice')], 4, 'Alice', null],
+  ['placeholder nickname', [seated(0, 'Guest 1')], 4, 'Guest 1', null],
+  ['name matches whatever the case', [seated(0, 'ALICE')], 4, 'alice', 0],
+  ['seat still online', [seated(0, 'Alice', true, true)], 4, 'Alice', null],
+  ['seat is a human', [seated(0, 'Alice', false, true, 12)], 4, 'Alice', null],
+  ['seat outside the board', [seated(5, 'Alice')], 4, 'Alice', null],
+  ['no nickname', [seated(0, 'Alice')], 4, '', null],
+];
+for (const [label, rows, count, nickname, expected] of reclaimCases) {
+  const found = restorableSeat(rows, count, nickname);
+  const seat = found ? found.seat : null;
+  if (seat !== expected) throw new Error(`seat reclaim (${label}): expected ${expected}, got ${seat}`);
+}
+console.log('seat reclaim  :', reclaimCases.length, 'cases passed');
 console.log('OK engine simulation passed');

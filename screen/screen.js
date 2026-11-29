@@ -20,6 +20,7 @@ import {
   findSplitAlloc,
 } from '../shared/rules.js';
 import { HOME_HOLES } from '../shared/config.js';
+import { restorableSeat } from '../shared/seats.js';
 
 const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
 // Bay tints: a lighter shade of the same hue used for the base bays, which
@@ -63,6 +64,7 @@ let connectSeq = 0; // order of connection, so the first human keeps the master
 // panel and in the console after the fact, not just while it is happening.
 const connLog = [];
 let connSeq = 0;
+let bootLine = '';
 // A human turn gets a deadline so one idle phone cannot stall the table.
 const TURN_MS = 45000;
 const HURRY_MS = 10000;
@@ -74,6 +76,9 @@ let lastPhase = 'lobby';
 let prevHome = {};
 let visual = {};
 let tweens = [];
+// Bumped by hand whenever the screen changes: the boot line on the panel proves
+// which build the TV is actually running.
+const BUILD = '2026-11-29 conn-log';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -290,6 +295,7 @@ function demoOverlay(title, text) {
 }
 
 async function boot() {
+  bootLine = logConn(`screen build ${BUILD} started`);
   if (demoMode) {
     startDemo(demoParam);
   } else if (window.parent === window) {
@@ -434,16 +440,7 @@ function sendFullNotice(deviceId) {
 // takes a free bot seat.
 function seatNewDevice(deviceId) {
   const nickname = (airconsole.getNickname(deviceId) || '').trim();
-  const vacated = nickname
-    ? seats.find(
-        (rec) =>
-          game &&
-          rec.bot &&
-          !rec.online &&
-          rec.seat < game.count &&
-          rec.name.toLowerCase() === nickname.toLowerCase()
-      )
-    : null;
+  const vacated = restorableSeat(seats, game ? game.count : 0, nickname);
   if (vacated) {
     restoreSeat(vacated, deviceId, nickname);
     return;
@@ -1677,8 +1674,11 @@ function updatePanel() {
     panelLog.innerHTML =
       '<div>Join with the AirConsole app, then tap Ready on your phone.</div>' +
       '<div>The master chooses the board size from their phone.</div>' +
+      // The build line stays at the top however many phones come and go.
+      (bootLine ? `<div class="conn">${escapeHtml(bootLine)}</div>` : '') +
       connLog
-        .slice(-5)
+        .filter((entry) => entry.text !== bootLine)
+        .slice(-4)
         .map((entry) => `<div class="conn">${escapeHtml(entry.text)}</div>`)
         .join('');
     panelActions.innerHTML = '<button id="demo4">4p demo</button><button id="demo6">6p demo</button>';
@@ -1714,10 +1714,12 @@ function updatePanel() {
     })
     .join('');
 
-  panelLog.innerHTML = game.log
-    .slice(-8)
-    .map((entry) => `<div>${escapeHtml(entry.text)}</div>`)
-    .join('');
+  panelLog.innerHTML =
+    (bootLine ? `<div class="conn">${escapeHtml(bootLine)}</div>` : '') +
+    game.log
+      .slice(-8)
+      .map((entry) => `<div>${escapeHtml(entry.text)}</div>`)
+      .join('');
 
   panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Play again</button>' : '';
   const again = document.getElementById('again');
