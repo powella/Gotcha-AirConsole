@@ -745,3 +745,31 @@ body {
   color: var(--muted);
   margin: 0;
 }
+
+/* Hurry-up / status toast that floats over whatever screen is showing. */
+.toast {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: 18px;
+  z-index: 5;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 210, 87, 0.6);
+  background: rgba(20, 18, 8, 0.95);
+  color: var(--gold);
+  font-family: var(--display);
+  font-size: 12.5px;
+  letter-spacing: 1px;
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.toast.on {
+  opacity: 1;
+  transform: translateY(0);
+}

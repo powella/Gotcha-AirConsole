@@ -25,6 +25,10 @@ let focusMarble = null;
 // of them before anything is sent to the screen.
 let jackMode = null; // 'move' | 'swap' | null
 let swapMine = null;
+// Shown when the table is full and this phone is waiting for the next match.
+let notice = null;
+let wasTurn = false;
+let toastTimer = null;
 
 // ------------------------------------------------------------------ messaging
 
@@ -82,10 +86,33 @@ async function connect() {
   airconsole = new window.AirConsole();
   airconsole.onMessage = (from, data) => {
     if (!data || typeof data !== 'object') return;
+    if (data.t === 'notice') {
+      notice = { title: data.title || 'Gotcha', text: data.text || '' };
+      pub = null;
+      lobby = null;
+      you = null;
+      wasTurn = false;
+      // Keep asking until a seat opens up; the screen answers with a lobby or
+      // game state as soon as one does.
+      if (!helloTimer) helloTimer = setInterval(sayHi, 5000);
+      render();
+      return;
+    }
+    if (data.t === 'hurry') {
+      flashToast(`${data.seconds || 10} seconds left`);
+      buzz([80, 60, 80]);
+      return;
+    }
+    if (data.t === 'buzz') {
+      rumble(data.role);
+      return;
+    }
     if (data.t === 'lobby') {
       lobby = data.lobby;
       pub = null;
       you = data.you;
+      notice = null;
+      wasTurn = false;
       sel = { cardIdx: null, cardId: null, key: null };
       alloc = [];
       jackMode = null;
@@ -99,12 +126,16 @@ async function connect() {
     }
     if (data.t === 'state') {
       lobby = null;
+      notice = null;
       pub = data.pub;
       you = data.you;
       if (helloTimer) {
         clearInterval(helloTimer);
         helloTimer = null;
       }
+      const myTurn = Boolean(data.you && data.you.isTurn);
+      if (myTurn && !wasTurn) buzz([40, 50, 40]);
+      wasTurn = myTurn;
       reconcile();
       render();
     } else if (data.t === 'error') {
@@ -438,6 +469,57 @@ function renderWaiting() {
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
+// A kill is felt on the phone: a celebratory double pulse for the marble that
+// landed, one long sting for the player sent back to base. AirConsole's own
+// vibrate() drives a real handset's motor; navigator.vibrate covers the same
+// code running in a plain browser.
+function rumble(role) {
+  const hit = role === 'hit';
+  const api = airconsole && typeof airconsole.vibrate === 'function' ? airconsole : null;
+  try {
+    if (!api) {
+      buzz(hit ? [500] : [200, 100, 200]);
+    } else if (hit) {
+      api.vibrate(500);
+    } else {
+      api.vibrate(200);
+      setTimeout(() => api.vibrate(200), 300);
+    }
+  } catch {
+    buzz(hit ? [500] : [200, 100, 200]);
+  }
+}
+
+// Haptics are a nicety, never a requirement.
+function buzz(pattern) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch {
+    /* no haptics on this device */
+  }
+}
+
+// A short gold toast that does not disturb whatever screen is underneath.
+function flashToast(text) {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.classList.add('on');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2400);
+}
+
+function renderNotice() {
+  root.innerHTML =
+    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">Waiting for a seat</div></div>` +
+    `<div class="badge">Wait</div></div>` +
+    `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>`;
+}
+
 function masterName() {
   const master = (lobby && lobby.humans ? lobby.humans : []).find((p) => p.master);
   return master ? master.name : 'The master';
@@ -493,6 +575,10 @@ function renderOver() {
 }
 
 function render() {
+  if (notice) {
+    renderNotice();
+    return;
+  }
   if (lobby) {
     renderLobby();
     return;

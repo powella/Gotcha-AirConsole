@@ -9,6 +9,7 @@ import { buildBoard, positionOf } from '../shared/board.js';
 import { TRACK_LENGTHS } from '../shared/config.js';
 
 const TAU = Math.PI * 2;
+const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
 const cache = new Map();
 
 function boardFor(count) {
@@ -121,8 +122,10 @@ export function drawPreview(canvas, state) {
       const point = positionOf(board, s, idx, marble.zone, marble.p);
       c.beginPath();
       c.arc(point.x, point.y, (s === seat ? 3.6 : 2.6) * px, 0, TAU);
-      c.globalAlpha = s === seat ? 0.9 : 0.45;
-      c.fillStyle = s === seat ? color : 'rgba(196,212,236,1)';
+      // Every marble is public on the TV, so the private view shows them all;
+      // rivals keep their own seat colour so the trail is easy to judge.
+      c.globalAlpha = s === seat ? 0.9 : 0.55;
+      c.fillStyle = s === seat ? color : COLORS[s % COLORS.length];
       c.fill();
     });
   });

@@ -11,6 +11,12 @@ function logEvent(g, text) {
   if (g.log.length > 30) g.log.shift();
 }
 
+// Lets the screen record table events it owns (a phone taking a seat back, a
+// turn running out) in the same log the engine writes to.
+export function note(g, text) {
+  logEvent(g, text);
+}
+
 export function createGame(count, names) {
   const trackLength = trackLengthFor(count);
   const players = [];
@@ -174,6 +180,9 @@ function applyPlan(g, ownerSeat, plan) {
     if (!target || target.zone === 'done' || target.zone === 'base') continue;
     events.push({
       type: 'capture',
+      // by: the marble that did the killing, so the screen can light its
+      // owner's colour without guessing from whose turn it was.
+      by: ownerSeat,
       seat: victim.seat,
       marble: target.id,
       from: { zone: target.zone, p: target.p },

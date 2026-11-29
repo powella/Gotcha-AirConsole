@@ -10,6 +10,7 @@ import {
   controlSeatOf,
   setSelection,
   setSplitAlloc,
+  note,
 } from '../shared/engine.js';
 import { buildBoard, positionOf } from '../shared/board.js';
 import {
@@ -55,17 +56,27 @@ let seats = [];
 let game = null;
 let board = null;
 let boardCanvas = null;
-let paused = false;
 // Lobby configuration, driven by the master phone before the match starts.
 let lobbyMode = 'auto'; // 'auto' | 'six'
 let connectSeq = 0; // order of connection, so the first human keeps the master
+// A human turn gets a deadline so one idle phone cannot stall the table.
+const TURN_MS = 45000;
+const HURRY_MS = 10000;
+let turnKey = '';
+let turnEnds = 0;
+let turnWarned = false;
+let lastTurnKey = '';
+let lastPhase = 'lobby';
+let prevHome = {};
 let visual = {};
 let tweens = [];
+// Capture blasts: the hole that was hit, the attacker's colour and the sparks
+// thrown out of it. Timed against the move animation so the hit lands on cue.
+let blasts = [];
 // The marble the acting phone is currently pointing at. Only its current slot
 // is shared, so the table learns nothing about cards or destinations.
 let focusMarble = null;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
-let demoRunning = false;
 let botTimer = null;
 
 // ------------------------------------------------------------------ helpers
@@ -91,6 +102,146 @@ function lighten(hex, t) {
     return Math.round(v + (255 - v) * k).toString(16).padStart(2, '0');
   });
   return `#${parts.join('')}`;
+}
+
+// ------------------------------------------------------------------ sound
+
+// Small synthesised cues, no assets. Browsers keep the context suspended
+// until a gesture, so it is created lazily and resumed on the first tap.
+let audio = null;
+
+function ensureAudio() {
+  if (!audio) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    audio = new Ctor();
+  }
+  return audio;
+}
+
+// Until the TV page has had a gesture, cues are skipped silently instead of
+// queuing oscillators the browser refuses to start.
+function audioCtx() {
+  const ac = ensureAudio();
+  return ac && ac.state === 'running' ? ac : null;
+}
+
+function unlockAudio() {
+  const ac = ensureAudio();
+  if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
+}
+
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
+
+function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {}) {
+  const ac = audioCtx();
+  if (!ac) return;
+  const at = ac.currentTime + delay;
+  const osc = ac.createOscillator();
+  const amp = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, at);
+  if (to) osc.frequency.exponentialRampToValueAtTime(to, at + dur);
+  amp.gain.setValueAtTime(0.0001, at);
+  amp.gain.exponentialRampToValueAtTime(gain, at + 0.015);
+  amp.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  osc.connect(amp).connect(ac.destination);
+  osc.start(at);
+  osc.stop(at + dur + 0.03);
+}
+
+const SFX = {
+  capture: () => tone(220, 0.24, { to: 90, type: 'triangle', gain: 0.09 }),
+  swap: () => {
+    tone(520, 0.14, { to: 760, gain: 0.055 });
+    tone(760, 0.16, { to: 520, gain: 0.05, delay: 0.12 });
+  },
+  home: () => [523, 659, 784].forEach((f, i) => tone(f, 0.2, { gain: 0.055, delay: i * 0.1 })),
+  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, { gain: 0.07, delay: i * 0.13 })),
+  turn: () => tone(660, 0.07, { gain: 0.03 }),
+};
+
+// Sound follows the table, not the phone: captures, swaps, marbles coming home
+// and the turn passing are audible from across the room.
+function tableSounds() {
+  if (!game) return;
+  for (const player of game.players) {
+    const home = player.marbles.filter((m) => m.zone === 'done').length;
+    if (home > (prevHome[player.seat] || 0)) SFX.home();
+    prevHome[player.seat] = home;
+  }
+  const key = `${game.handNumber}:${game.turnSeat}:${game.phase}`;
+  if (lastTurnKey && key !== lastTurnKey && game.phase === 'playing') SFX.turn();
+  lastTurnKey = key;
+  if (game.phase === 'over' && lastPhase !== 'over') SFX.win();
+  lastPhase = game.phase;
+}
+
+// ------------------------------------------------------------------ turn clock
+
+function syncTurnClock(now) {
+  if (!game || game.phase !== 'playing') {
+    turnKey = '';
+    turnEnds = 0;
+    return;
+  }
+  const key = `${game.handNumber}:${game.turnSeat}:${game.phase}`;
+  if (key === turnKey) return;
+  turnKey = key;
+  turnEnds = now + TURN_MS;
+  turnWarned = false;
+}
+
+// A human who stops playing is covered by the bot chooser rather than pausing
+// the table; their phone gets one warning buzz first.
+function watchTurn(now) {
+  if (!game || game.phase !== 'playing') return;
+  syncTurnClock(now);
+  const rec = seats[game.turnSeat];
+  if (!rec || rec.bot || !turnEnds) return;
+
+  if (now >= turnEnds) {
+    // Stop the clock for this turn first: if the chooser cannot move, the next
+    // frame must not fire the timeout again.
+    turnEnds = 0;
+    note(game, `${game.players[game.turnSeat].name} ran out of time.`);
+    pickMove(game.turnSeat);
+    sendAll();
+    scheduleBots();
+    return;
+  }
+
+  if (!turnWarned && turnEnds - now <= HURRY_MS) {
+    turnWarned = true;
+    if (airconsole && rec.online && rec.deviceId !== null && rec.deviceId !== undefined) {
+      airconsole.message(rec.deviceId, { t: 'hurry', seconds: Math.round(HURRY_MS / 1000) });
+    }
+  }
+}
+
+function drawTurnClock(now) {
+  if (!game || game.phase !== 'playing' || !turnEnds) return;
+  const rec = seats[game.turnSeat];
+  if (!rec || rec.bot) return;
+  const left = Math.max(0, turnEnds - now);
+  const hurry = left <= HURRY_MS;
+  const w = 168;
+  const h = 34;
+  ctx.save();
+  roundRect(ctx, 500 - w / 2, 26, w, h, 17);
+  ctx.fillStyle = 'rgba(8,12,18,0.82)';
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = hurry ? 'rgba(255,93,93,0.9)' : 'rgba(255,210,87,0.6)';
+  ctx.stroke();
+  ctx.fillStyle = hurry ? '#ff9b9b' : '#ffd257';
+  ctx.font = '700 15px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`TURN ${Math.ceil(left / 1000)}s`, 500, 44);
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic';
 }
 
 function marbleInfo(id) {
@@ -162,10 +313,6 @@ async function boot() {
 
 // ------------------------------------------------------------------ lobby
 
-function activeSeats() {
-  return seats.filter((s) => s.online).sort((a, b) => a.seat - b.seat);
-}
-
 // Human controllers only. Bots are seated once a match starts.
 function liveSeats() {
   return seats.filter((s) => !s.bot && s.online).sort((a, b) => a.seat - b.seat);
@@ -186,11 +333,23 @@ function repackSeats() {
 
 function handleConnect(deviceId) {
   let rec = seats.find((s) => s.deviceId === deviceId);
-  if (!rec) {
-    if (game) {
-      sendStateTo(deviceId);
+
+  if (game) {
+    if (!rec) {
+      takeOverSeat(deviceId);
       return;
     }
+    // A returning phone takes its seat back from the bot that covered it.
+    rec.online = true;
+    rec.bot = false;
+    if (rec.seat < game.count) game.players[rec.seat].name = rec.name;
+    sendStateTo(deviceId);
+    sendAll();
+    scheduleBots();
+    return;
+  }
+
+  if (!rec) {
     rec = {
       deviceId,
       seat: seats.length,
@@ -215,9 +374,45 @@ function handleDisconnect(deviceId) {
   if (!rec) return;
   rec.online = false;
   rec.ready = false;
-  if (!game) repackSeats();
-  updatePause();
+  if (!game) {
+    repackSeats();
+    sendAll();
+    return;
+  }
+  // The seat carries on with a bot until the phone comes back.
+  rec.bot = true;
   sendAll();
+  scheduleBots();
+}
+
+function sendFullNotice(deviceId) {
+  if (!airconsole) return;
+  airconsole.message(deviceId, {
+    t: 'notice',
+    title: 'Match in progress',
+    text: 'Every seat is taken. You can join the next match.',
+  });
+}
+
+// A phone that joins mid-match takes over a bot seat, so a latecomer or a
+// replacement device never sits out a whole game.
+function takeOverSeat(deviceId) {
+  const seat =
+    game.phase === 'over'
+      ? -1
+      : seats.findIndex((rec) => rec.bot && rec.deviceId === null && rec.seat < game.count);
+  if (seat < 0) {
+    sendFullNotice(deviceId);
+    return;
+  }
+  const name = (airconsole.getNickname(deviceId) || '').trim() || `Player ${seat + 1}`;
+  const previous = game.players[seat].name;
+  seats[seat] = { deviceId, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
+  game.players[seat].name = name;
+  note(game, `${previous} is now played by ${name}.`);
+  sendStateTo(deviceId);
+  sendAll();
+  scheduleBots();
 }
 
 // The first connected human is the master. If they drop, the next phone in
@@ -277,8 +472,12 @@ function startMatch(live, count) {
   for (let i = seats.length; i < count; i += 1) {
     seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
   }
-  paused = false;
   focusMarble = null;
+  turnKey = '';
+  turnEnds = 0;
+  lastTurnKey = '';
+  lastPhase = 'playing';
+  prevHome = {};
   game = createGame(count, seats.map((s) => s.name));
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
@@ -290,7 +489,6 @@ function startMatch(live, count) {
 }
 
 function startDemo(count) {
-  demoRunning = true;
   const bots = [];
   for (let i = 0; i < count; i += 1) {
     bots.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
@@ -302,8 +500,11 @@ function resetToLobby() {
   game = null;
   board = null;
   boardCanvas = null;
-  paused = false;
-  demoRunning = false;
+  turnKey = '';
+  turnEnds = 0;
+  lastTurnKey = '';
+  lastPhase = 'lobby';
+  prevHome = {};
   focusMarble = null;
   if (botTimer) {
     clearTimeout(botTimer);
@@ -321,34 +522,13 @@ function resetToLobby() {
 
 // ------------------------------------------------------------------ messaging
 
-function updatePause() {
-  if (!game) {
-    paused = false;
-    return;
-  }
-  const offline = seats.filter((s) => s.online === false);
-  paused = offline.length > 0;
-  if (paused) {
-    showOverlay('Waiting for players', `${offline.map((s) => s.name).join(', ')} disconnected. The game is paused.`);
-  } else if (game.phase !== 'over') {
-    overlay.hidden = true;
-  }
-  scheduleBots();
-}
-
-function summaryOf(g) {
-  const pub = publicView(g);
-  delete pub.marbles;
-  return pub;
-}
-
 function sendStateTo(deviceId) {
   if (!game || !airconsole) return;
   const rec = seats.find((s) => s.deviceId === deviceId);
   if (!rec || rec.seat >= game.count) return;
   airconsole.message(deviceId, {
     t: 'state',
-    pub: summaryOf(game),
+    pub: publicView(game),
     you: personalView(game, rec.seat),
   });
 }
@@ -382,7 +562,7 @@ function sendLobbyAll() {
 function sendAll() {
   settleBotAssists();
   if (game && airconsole) {
-    const pub = summaryOf(game);
+    const pub = publicView(game);
     for (const rec of seats) {
       if (!rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
       if (rec.seat >= game.count) continue;
@@ -391,8 +571,8 @@ function sendAll() {
   } else if (!game) {
     sendLobbyAll();
   }
+  tableSounds();
   updatePanel();
-  updatePause();
   if (game && game.phase === 'over') {
     const teamName = game.winnerTeam === null ? '' : `Team ${game.winnerTeam + 1}`;
     showOverlay('Game over', `${teamName} brought every marble home.`, [
@@ -411,8 +591,25 @@ function handleMessage(deviceId, data) {
   if (!data || typeof data !== 'object') return;
   const rec = seats.find((s) => s.deviceId === deviceId);
   if (data.t === 'hello') {
-    if (game) sendStateTo(deviceId);
-    else sendLobbyTo(deviceId);
+    if (!game) {
+      // A phone that arrived during a match joins as soon as the table resets.
+      if (rec) sendLobbyTo(deviceId);
+      else handleConnect(deviceId);
+      return;
+    }
+    if (!rec) {
+      takeOverSeat(deviceId);
+      return;
+    }
+    if (rec.online && !rec.bot) {
+      sendStateTo(deviceId);
+      return;
+    }
+    rec.online = true;
+    rec.bot = false;
+    sendStateTo(deviceId);
+    sendAll();
+    scheduleBots();
     return;
   }
   if (!rec || rec.bot) return;
@@ -430,7 +627,7 @@ function handleMessage(deviceId, data) {
   }
 
   if (rec.seat >= game.count) return;
-  if (paused || game.phase === 'over') return;
+  if (game.phase === 'over') return;
 
   const seat = rec.seat;
   switch (data.t) {
@@ -488,6 +685,7 @@ function handleMessage(deviceId, data) {
 function resetVisual() {
   visual = {};
   tweens = [];
+  blasts = [];
   if (!game || !board) return;
   for (const player of game.players) {
     for (const marble of player.marbles) {
@@ -514,9 +712,22 @@ function animateEvents(events) {
       cursor = Math.max(cursor, start - now);
     } else if (ev.type === 'capture') {
       const info = marbleInfo(ev.marble);
-      const from = visual[ev.marble] || positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
+      const at = positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
       const to = positionOf(board, ev.seat, info.idx, 'base', -1);
-      tweens.push({ id: ev.marble, from, to, start: now + cursor, dur: 300, hop: true });
+      tweens.push({ id: ev.marble, from: visual[ev.marble] || at, to, start: now + cursor, dur: 300, hop: true });
+      const seat = ev.by === undefined ? ev.seat : ev.by;
+      blasts.push({
+        at: now + cursor,
+        x: at.x,
+        y: at.y,
+        color: colorOf(seat),
+        sparks: Array.from({ length: 34 }, () => ({
+          angle: Math.random() * TAU,
+          speed: 0.07 + Math.random() * 0.15,
+          life: 380 + Math.random() * 460,
+          size: 2 + Math.random() * 3.2,
+        })),
+      });
       cursor += 140;
     } else if (ev.type === 'swap') {
       const a = marbleInfo(ev.a.marble);
@@ -527,6 +738,140 @@ function animateEvents(events) {
       tweens.push({ id: ev.b.marble, from: visual[ev.b.marble] || toB, to: toB, start: now + cursor, dur: 380 });
       cursor += 420;
     }
+  }
+  if (events.some((ev) => ev.type === 'capture')) SFX.capture();
+  if (events.some((ev) => ev.type === 'swap')) SFX.swap();
+  captureRumble(events);
+}
+
+// Each kill is felt on two phones: a celebratory double pulse for the marble
+// that landed, one long sting for the player sent home.
+function captureRumble(events) {
+  const sent = new Set();
+  const ping = (seat, role) => {
+    if (seat === null || seat === undefined) return;
+    const key = `${seat}:${role}`;
+    if (sent.has(key)) return;
+    sent.add(key);
+    const rec = seats[seat];
+    if (!airconsole || !rec || rec.bot || !rec.online) return;
+    if (rec.deviceId === null || rec.deviceId === undefined) return;
+    airconsole.message(rec.deviceId, { t: 'buzz', role });
+  };
+  for (const ev of events) {
+    if (ev.type !== 'capture') continue;
+    ping(ev.by === undefined ? ev.seat : ev.by, 'capture');
+    ping(ev.seat, 'hit');
+  }
+}
+
+// The centre plate answers a kill: a hot pulse in the killer's colour, an
+// expanding shockwave and a spray of sparks out of the hole that was hit.
+function drawCaptureBlast(now) {
+  if (!blasts.length) return;
+  for (let i = blasts.length - 1; i >= 0; i -= 1) {
+    const blast = blasts[i];
+    const t = now - blast.at;
+    if (t < 0) continue;
+    if (t > 1200) {
+      blasts.splice(i, 1);
+      continue;
+    }
+
+    const fade = Math.max(0, 1 - t / 760);
+    const env = fade * fade;
+    // A fast double throb makes the logo read as a hit rather than a glow.
+    const throb = 0.7 + 0.3 * Math.cos(t / 45);
+
+    ctx.save();
+    if (env > 0) {
+      const halo = ctx.createRadialGradient(500, 500, 10, 500, 500, 320);
+      halo.addColorStop(0, 'rgba(255,255,255,0.92)');
+      halo.addColorStop(0.18, lighten(blast.color, 0.55));
+      halo.addColorStop(0.5, blast.color);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = env * 0.62 * throb;
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(500, 500, 320, 0, TAU);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(500, 500, 84, 0, TAU);
+      ctx.globalAlpha = Math.min(1, env * 1.15);
+      ctx.fillStyle = blast.color;
+      ctx.fill();
+
+      // Two rings leave the plate at different speeds: the neon wave.
+      ctx.beginPath();
+      ctx.arc(500, 500, 84 + 210 * (1 - fade), 0, TAU);
+      ctx.globalAlpha = env * 0.85;
+      ctx.lineWidth = 2 + 12 * env;
+      ctx.strokeStyle = lighten(blast.color, 0.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(500, 500, 84 + 330 * (1 - fade), 0, TAU);
+      ctx.globalAlpha = env * 0.4;
+      ctx.lineWidth = 1 + 6 * env;
+      ctx.strokeStyle = blast.color;
+      ctx.stroke();
+
+      // Redraw the engraved word hot, on the plate's own angle so it lands
+      // exactly over the baked-in text instead of double-printing it.
+      ctx.save();
+      ctx.translate(500, 500);
+      ctx.rotate((-20 * Math.PI) / 180);
+      ctx.globalAlpha = Math.min(1, env * 1.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = blast.color;
+      ctx.shadowBlur = 8 + 30 * env;
+      ctx.font = '700 22px Orbitron, "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('GOTCHA', 0, 8);
+      ctx.shadowBlur = 0;
+      ctx.restore();
+    }
+
+    // Glow out of the hole itself, so the eye is pulled to the kill.
+    if (env > 0) {
+      const well = ctx.createRadialGradient(blast.x, blast.y, 2, blast.x, blast.y, 52);
+      well.addColorStop(0, 'rgba(255,255,255,0.9)');
+      well.addColorStop(0.35, lighten(blast.color, 0.45));
+      well.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = env * 0.9;
+      ctx.fillStyle = well;
+      ctx.beginPath();
+      ctx.arc(blast.x, blast.y, 52, 0, TAU);
+      ctx.fill();
+    }
+
+    // Shockwave at the hole itself.
+    const wave = Math.min(1, t / 330);
+    if (wave < 1) {
+      ctx.globalAlpha = (1 - wave) * 0.9;
+      ctx.beginPath();
+      ctx.arc(blast.x, blast.y, 8 + 44 * wave, 0, TAU);
+      ctx.lineWidth = 1 + 4 * (1 - wave);
+      ctx.strokeStyle = lighten(blast.color, 0.6);
+      ctx.stroke();
+    }
+
+    // Sparks: fly out fast, drag to a stop and fall a little.
+    for (const spark of blast.sparks) {
+      const age = t - 60;
+      if (age < 0 || age > spark.life) continue;
+      const q = age / spark.life;
+      const dist = spark.speed * 360 * (1 - Math.pow(1 - q, 2));
+      const x = blast.x + Math.cos(spark.angle) * dist;
+      const y = blast.y + Math.sin(spark.angle) * dist + 70 * q * q;
+      const alpha = 1 - q;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = q < 0.45 ? '#ffffff' : blast.color;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.6, spark.size * (1 - 0.55 * q)), 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 }
 
@@ -1189,6 +1534,7 @@ function drawLobby(now) {
 }
 
 function frame(now) {
+  watchTurn(now);
   applyTweens(now);
 
   const width = canvas.clientWidth;
@@ -1216,6 +1562,8 @@ function frame(now) {
       if (boardCanvas) ctx.drawImage(boardCanvas, 0, 0, 1000, 1000);
       drawSeatDecorations(now);
       drawMarbles(now);
+      drawTurnClock(now);
+      drawCaptureBlast(now);
     }
     ctx.restore();
   }
@@ -1326,7 +1674,7 @@ function scheduleBots() {
     clearTimeout(botTimer);
     botTimer = null;
   }
-  if (!game || game.phase !== 'playing' || paused) return;
+  if (!game || game.phase !== 'playing') return;
   const rec = seats[game.turnSeat];
   if (!rec || !rec.bot) return;
   botTimer = setTimeout(botStep, 900);
@@ -1344,18 +1692,13 @@ function settleBotAssists() {
   }
 }
 
-function botStep() {
-  botTimer = null;
-  if (!game || game.phase !== 'playing' || paused) return;
-  const rec = seats[game.turnSeat];
-  if (!rec || !rec.bot) return;
-  const seat = game.turnSeat;
+// One chooser for bot seats and for human turns that run out of time: prefer
+// captures, then leaving base, then splitting, with a little randomness.
+function pickMove(seat) {
   const view = personalView(game, seat);
 
   if (view.needAssistChoice) {
     if (view.teammates[0]) chooseAssist(game, seat, view.teammates[0].seat);
-    sendAll();
-    scheduleBots();
     return;
   }
 
@@ -1376,8 +1719,6 @@ function botStep() {
 
   if (pool.length === 0) {
     tossHand(game, seat);
-    sendAll();
-    scheduleBots();
     return;
   }
 
@@ -1397,17 +1738,21 @@ function botStep() {
     alloc = findSplitAlloc(game, seat, control, 7);
     if (!alloc) {
       tossHand(game, seat);
-      sendAll();
-      scheduleBots();
       return;
     }
   }
 
-  // The bot used to pause on a selection so the table could watch its trail.
-  // Move paths are private now, so it picks and plays in one step.
   const result = playOption(game, seat, pick.cardIdx, pick.option.key, alloc);
   if (!result.ok) setSelection(game, seat, null, null);
   else animateEvents(result.events);
+}
+
+function botStep() {
+  botTimer = null;
+  if (!game || game.phase !== 'playing') return;
+  const rec = seats[game.turnSeat];
+  if (!rec || !rec.bot) return;
+  pickMove(game.turnSeat);
   sendAll();
   scheduleBots();
 }

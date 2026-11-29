@@ -53,7 +53,10 @@ function playGame(count, seed) {
       const res = playOption(game, seat, pick.cardIdx, pick.option.key, alloc);
       if (!res.ok) throw new Error(`move rejected (${pick.option.key}): ${res.error}`);
       for (const ev of res.events) {
-        if (ev.type === 'capture') stats.captures += 1;
+        if (ev.type === 'capture') {
+          if (typeof ev.by !== 'number') throw new Error('capture without an attacker seat');
+          stats.captures += 1;
+        }
         if (ev.type === 'swap') stats.swaps += 1;
         if (ev.type === 'move' && ev.from.zone === 'base') stats.exits += 1;
       }
