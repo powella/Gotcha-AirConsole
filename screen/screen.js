@@ -59,6 +59,10 @@ let boardCanvas = null;
 // Lobby configuration, driven by the master phone before the match starts.
 let lobbyMode = 'auto'; // 'auto' | 'six'
 let connectSeq = 0; // order of connection, so the first human keeps the master
+// Every connect and disconnect is kept so a dropped phone can be traced on the
+// panel and in the console after the fact, not just while it is happening.
+const connLog = [];
+let connSeq = 0;
 // A human turn gets a deadline so one idle phone cannot stall the table.
 const TURN_MS = 45000;
 const HURRY_MS = 10000;
@@ -313,6 +317,24 @@ async function boot() {
 
 // ------------------------------------------------------------------ lobby
 
+function stamp(date = new Date()) {
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
+
+// One line per connection event, with a wall clock time. The line goes to the
+// panel, to the table log the phones receive, and to the browser console, so a
+// phone that suspends and comes back can be followed afterwards.
+function logConn(text) {
+  const line = `${stamp()} ${text}`;
+  connLog.push({ id: (connSeq += 1), text: line });
+  if (connLog.length > 12) connLog.shift();
+  if (typeof console !== 'undefined' && console.info) console.info(`[gotcha] ${line}`);
+  if (game) note(game, line);
+  return line;
+}
+
 // Human controllers only. Bots are seated once a match starts.
 function liveSeats() {
   return seats.filter((s) => !s.bot && s.online).sort((a, b) => a.seat - b.seat);
@@ -336,13 +358,14 @@ function handleConnect(deviceId) {
 
   if (game) {
     if (!rec) {
-      takeOverSeat(deviceId);
+      seatNewDevice(deviceId);
       return;
     }
     // A returning phone takes its seat back from the bot that covered it.
     rec.online = true;
     rec.bot = false;
     if (rec.seat < game.count) game.players[rec.seat].name = rec.name;
+    logConn(`device ${deviceId} reconnected to seat ${rec.seat + 1} (${rec.name})`);
     sendStateTo(deviceId);
     sendAll();
     scheduleBots();
@@ -361,6 +384,9 @@ function handleConnect(deviceId) {
     };
     seats.push(rec);
     repackSeats();
+    logConn(`device ${deviceId} joined the lobby as ${rec.name}`);
+  } else {
+    logConn(`device ${deviceId} came back to the lobby (${rec.name})`);
   }
   rec.online = true;
   // A phone that drops and rejoins confirms again before the match starts.
@@ -371,16 +397,23 @@ function handleConnect(deviceId) {
 
 function handleDisconnect(deviceId) {
   const rec = seats.find((s) => s.deviceId === deviceId);
-  if (!rec) return;
+  if (!rec) {
+    logConn(`device ${deviceId} disconnected (no seat on this table)`);
+    updatePanel();
+    return;
+  }
   rec.online = false;
   rec.ready = false;
   if (!game) {
+    const name = rec.name;
     repackSeats();
+    logConn(`device ${deviceId} left the lobby (${name})`);
     sendAll();
     return;
   }
   // The seat carries on with a bot until the phone comes back.
   rec.bot = true;
+  logConn(`device ${deviceId} disconnected — seat ${rec.seat + 1} is covered by a bot until ${rec.name} returns`);
   sendAll();
   scheduleBots();
 }
@@ -392,6 +425,46 @@ function sendFullNotice(deviceId) {
     title: 'Match in progress',
     text: 'Every seat is taken. You can join the next match.',
   });
+}
+
+// A phone that arrives mid-match with no seat record: either it is the phone
+// that just dropped coming back with a fresh device id, or it is a newcomer.
+// AirConsole keeps a player's nickname across a reconnect, so a nickname that
+// matches a seat whose phone went offline restores that seat; anything else
+// takes a free bot seat.
+function seatNewDevice(deviceId) {
+  const nickname = (airconsole.getNickname(deviceId) || '').trim();
+  const vacated = nickname
+    ? seats.find(
+        (rec) =>
+          game &&
+          rec.bot &&
+          !rec.online &&
+          rec.seat < game.count &&
+          rec.name.toLowerCase() === nickname.toLowerCase()
+      )
+    : null;
+  if (vacated) {
+    restoreSeat(vacated, deviceId, nickname);
+    return;
+  }
+  takeOverSeat(deviceId);
+}
+
+// Hands a phone that was offline its own seat back. The seat keeps its name and
+// its place at the table; only the device id changes.
+function restoreSeat(rec, deviceId, nickname) {
+  const previous = rec.deviceId;
+  rec.deviceId = deviceId;
+  rec.online = true;
+  rec.bot = false;
+  rec.ready = false;
+  if (nickname) rec.name = nickname;
+  if (rec.seat < game.count) game.players[rec.seat].name = rec.name;
+  logConn(`device ${deviceId} reclaimed seat ${rec.seat + 1} (${rec.name}), last seen as device ${previous}`);
+  sendStateTo(deviceId);
+  sendAll();
+  scheduleBots();
 }
 
 // A phone that joins mid-match takes over a bot seat, so a latecomer or a
@@ -409,7 +482,7 @@ function takeOverSeat(deviceId) {
   const previous = game.players[seat].name;
   seats[seat] = { deviceId, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
   game.players[seat].name = name;
-  note(game, `${previous} is now played by ${name}.`);
+  logConn(`device ${deviceId} took seat ${seat + 1}: ${previous} is now played by ${name}`);
   sendStateTo(deviceId);
   sendAll();
   scheduleBots();
@@ -598,7 +671,7 @@ function handleMessage(deviceId, data) {
       return;
     }
     if (!rec) {
-      takeOverSeat(deviceId);
+      seatNewDevice(deviceId);
       return;
     }
     if (rec.online && !rec.bot) {
@@ -607,6 +680,7 @@ function handleMessage(deviceId, data) {
     }
     rec.online = true;
     rec.bot = false;
+    logConn(`device ${deviceId} reclaimed seat ${rec.seat + 1} (${rec.name})`);
     sendStateTo(deviceId);
     sendAll();
     scheduleBots();
@@ -1602,7 +1676,11 @@ function updatePanel() {
       .join('');
     panelLog.innerHTML =
       '<div>Join with the AirConsole app, then tap Ready on your phone.</div>' +
-      '<div>The master chooses the board size from their phone.</div>';
+      '<div>The master chooses the board size from their phone.</div>' +
+      connLog
+        .slice(-5)
+        .map((entry) => `<div class="conn">${escapeHtml(entry.text)}</div>`)
+        .join('');
     panelActions.innerHTML = '<button id="demo4">4p demo</button><button id="demo6">6p demo</button>';
     const d4 = document.getElementById('demo4');
     const d6 = document.getElementById('demo6');

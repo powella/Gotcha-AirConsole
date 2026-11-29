@@ -143,10 +143,21 @@
         const tv = document.getElementById('tv');
         await mount(tv, 'screen.html');
         const w = tv.contentWindow;
-        w.__nicknames = { 11: 'Alice', 12: 'Bob', 13: 'Dana', 14: 'Eve', 15: 'Frank' };
+        w.__nicknames = { 11: 'Alice', 12: 'Bob', 13: 'Dana', 14: 'Eve', 15: 'Frank', 16: 'Bob' };
 
         w.__fire.connect(11);
         w.__fire.connect(12);
+
+        const lobbyLine = await waitFor(() => {
+          const text = w.document.getElementById('log').innerText;
+          return /^\d\d:\d\d:\d\d device 11 joined the lobby as Alice/m.test(text) ? text : null;
+        }, 1500);
+        log(
+          'the lobby lists phones arriving with a timestamp',
+          Boolean(lobbyLine),
+          lobbyLine ? 'panel log updated' : 'no timestamped line in the panel'
+        );
+
         w.__fire.message(11, { t: 'ready', ready: true });
         w.__fire.message(12, { t: 'ready', ready: true });
 
@@ -169,6 +180,20 @@
           'seat 2 row: ' + (covered || rowText(w, 1) || '(no row)')
         );
 
+        const tableLog = () => {
+          const s = lastState(w);
+          return (s && s.data.pub && s.data.pub.log) || [];
+        };
+        const droppedLine = await waitFor(
+          () => tableLog().find((l) => /^\d\d:\d\d:\d\d device 12 disconnected/.test(l)) || null,
+          1500
+        );
+        log(
+          'the disconnect is logged with a timestamp',
+          Boolean(droppedLine),
+          droppedLine || 'no timestamped line: ' + tableLog().slice(-2).join(' / ')
+        );
+
         // The same device id comes back and must get its own seat again.
         w.__fire.clear();
         w.__fire.connect(12);
@@ -180,6 +205,16 @@
           'the returning phone is sent its own game state again',
           Boolean(state && state.data.you && state.data.you.seat === 1 && state.data.you.name === 'Bob'),
           state ? 'seat ' + state.data.you.seat + ', ' + (state.data.you.isTurn ? 'its turn' : 'waiting') : 'no state'
+        );
+
+        const backLine = await waitFor(
+          () => tableLog().find((l) => /^\d\d:\d\d:\d\d device 12 reconnected to seat 2/.test(l)) || null,
+          1500
+        );
+        log(
+          'the reconnect is logged with a timestamp',
+          Boolean(backLine),
+          backLine || 'no timestamped line: ' + tableLog().slice(-2).join(' / ')
         );
 
         // Close out whatever turn is on the clock first, so the human turn the
@@ -219,6 +254,33 @@
           'an idle phone is auto-played when the clock runs out',
           Boolean(timedOut),
           (timedOut || ['no timeout in the log']).slice(-2).join(' / ')
+        );
+
+        // A phone that comes back from a suspend can arrive with a fresh device
+        // id; its nickname is what ties it to the seat it left.
+        w.__fire.disconnect(12);
+        await waitFor(() => (/BOT/.test(rowText(w, 1)) ? true : null), 1500);
+        w.__fire.connect(16);
+        const restored = await waitFor(() => (/^Bob$/.test(rowText(w, 1)) ? rowText(w, 1) : null), 2000);
+        log(
+          'a phone returning with a new device id gets its seat back',
+          Boolean(restored),
+          'seat 2 row: ' + (restored || rowText(w, 1) || '(no row)')
+        );
+        const restoredState = lastState(w, 16);
+        log(
+          'the restored phone is playing its own marbles',
+          Boolean(restoredState && restoredState.data.you && restoredState.data.you.seat === 1),
+          restoredState ? 'seat ' + restoredState.data.you.seat + ' as ' + restoredState.data.you.name : 'no state'
+        );
+        const reclaimLine = await waitFor(
+          () => tableLog().find((l) => /device 16 reclaimed seat 2/.test(l)) || null,
+          1500
+        );
+        log(
+          'the restored seat is logged with a timestamp',
+          Boolean(reclaimLine),
+          reclaimLine || 'no line: ' + tableLog().slice(-2).join(' / ')
         );
 
         // A phone that was never in the lobby arrives mid-match and has to be
