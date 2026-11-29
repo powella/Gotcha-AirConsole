@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gotcha</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #0b0e14;
+        color: #e8eef8;
+        font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+        display: grid;
+        place-items: center;
+      }
+      main {
+        max-width: 560px;
+        padding: 32px;
+        text-align: center;
+      }
+      h1 {
+        font-size: 44px;
+        letter-spacing: 8px;
+        margin: 0 0 8px;
+        color: #ffd257;
+      }
+      p {
+        color: #9fb0c8;
+        line-height: 1.6;
+      }
+      a {
+        color: #ffd257;
+      }
+      .links {
+        margin-top: 24px;
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .links a {
+        border: 1px solid #2a3446;
+        border-radius: 10px;
+        padding: 10px 16px;
+        text-decoration: none;
+        background: #141a24;
+      }
+    </style>
+    <meta http-equiv="refresh" content="0; url=./screen.html" />
+  </head>
+  <body>
+    <main>
+      <h1>GOTCHA</h1>
+      <p>
+        A 4 or 6 player marble board game for AirConsole. Open
+        <a href="./screen.html">screen.html</a> on the big screen and
+        <a href="./controller.html">controller.html</a> on each phone.
+        Connect 1 to 6 phones: empty seats are filled by bots, so a full
+        match always starts.
+      </p>
+      <div class="links">
+        <a href="./screen.html">Open screen</a>
+        <a href="./screen.html?demo=4">Board demo (4 players)</a>
+        <a href="./screen.html?demo=6">Board demo (6 players)</a>
+      </div>
+    </main>
+  </body>
+</html>

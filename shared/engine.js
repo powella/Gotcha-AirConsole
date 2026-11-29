@@ -1,0 +1,494 @@
+// Authoritative game state machine. Instances are pure data + functions so the
+// same module runs on the screen, in tests and in a headless simulation.
+
+import { buildDeck, shuffle, kindOf, cardLabel } from './cards.js';
+import * as R from './rules.js';
+import { HOME_HOLES, MARBLES, trackLengthFor, handSizeFor, teamOf, startIndexOf } from './config.js';
+
+function logEvent(g, text) {
+  g.seq += 1;
+  g.log.push({ id: g.seq, text });
+  if (g.log.length > 30) g.log.shift();
+}
+
+export function createGame(count, names) {
+  const trackLength = trackLengthFor(count);
+  const players = [];
+  for (let seat = 0; seat < count; seat += 1) {
+    const marbles = [];
+    for (let i = 0; i < MARBLES; i += 1) {
+      marbles.push({ id: `s${seat}m${i}`, idx: i, zone: 'base', p: -1 });
+    }
+    players.push({
+      seat,
+      name: (names && names[seat]) || `Player ${seat + 1}`,
+      team: teamOf(seat),
+      startIndex: startIndexOf(seat, count, trackLength),
+      marbles,
+      finished: false,
+      assist: null,
+      needAssistChoice: false,
+      stuck: 0,
+      mercy: false,
+    });
+  }
+
+  const g = {
+    count,
+    trackLength,
+    homeHoles: HOME_HOLES,
+    players,
+    deck: shuffle(buildDeck()),
+    discarded: 0,
+    hands: players.map(() => []),
+    tossed: players.map(() => false),
+    dealer: 0,
+    handCycle: 0,
+    handNumber: 0,
+    handSize: 6,
+    turnSeat: 0,
+    phase: 'playing',
+    winnerTeam: null,
+    log: [],
+    seq: 0,
+    selection: {},
+    splitAlloc: {},
+  };
+
+  dealHand(g);
+  return g;
+}
+
+// ---------------------------------------------------------------- dealing
+
+export function dealHand(g) {
+  const size = handSizeFor(g.count, g.handCycle);
+  const needed = size * g.count;
+
+  if (g.deck.length < needed) {
+    const leftover = g.deck.length;
+    g.deck = shuffle(buildDeck());
+    g.discarded += leftover;
+    if (g.count === 6) {
+      g.dealer = (g.dealer + 1) % g.count;
+      g.handCycle = 0;
+      logEvent(g, 'Deck exhausted \u2014 fresh 108 card deck, dealership passes clockwise.');
+    } else {
+      logEvent(g, 'Deck exhausted \u2014 fresh 108 card deck.');
+    }
+  }
+
+  g.handSize = size;
+  g.handNumber += 1;
+  g.hands = [];
+  g.tossed = [];
+  for (let seat = 0; seat < g.count; seat += 1) {
+    g.hands.push(g.deck.splice(0, size));
+    g.tossed.push(false);
+  }
+
+  for (const player of g.players) {
+    const inBase = player.marbles.filter((m) => m.zone === 'base').length;
+    if (!player.finished && inBase === MARBLES && player.stuck >= 3) {
+      player.mercy = true;
+      player.stuck = 0;
+      logEvent(g, `${player.name} is granted a mercy Get-Out this hand.`);
+    } else {
+      player.mercy = false;
+    }
+  }
+
+  g.turnSeat = (g.dealer + 1) % g.count;
+  g.selection = {};
+  g.splitAlloc = {};
+  logEvent(g, `Hand ${g.handNumber}: ${size} cards each, dealt by ${g.players[g.dealer].name}.`);
+}
+
+function endHand(g) {
+  if (g.phase === 'over') return;
+  if (g.count === 4) {
+    if (g.handCycle >= 2) {
+      g.handCycle = 0;
+      g.dealer = (g.dealer + 1) % g.count;
+    } else {
+      g.handCycle += 1;
+    }
+  }
+  dealHand(g);
+}
+
+// ---------------------------------------------------------------- helpers
+
+export function controlSeatOf(g, seat) {
+  const player = g.players[seat];
+  if (!player) return null;
+  if (!player.finished) return seat;
+  return player.assist === null || player.assist === undefined ? null : player.assist;
+}
+
+function remainingPlayable(g, seat) {
+  const hand = g.hands[seat] || [];
+  return hand.length > 0 && !g.tossed[seat];
+}
+
+export function advanceTurn(g) {
+  if (g.phase === 'over') return;
+  let seat = g.turnSeat;
+  for (let i = 0; i < g.count; i += 1) {
+    seat = (seat + 1) % g.count;
+    if (remainingPlayable(g, seat)) {
+      g.turnSeat = seat;
+      g.selection[seat] = null;
+      g.splitAlloc[seat] = [];
+      return;
+    }
+  }
+  endHand(g);
+}
+
+function resetTeamBaseStreak(g, controlSeat) {
+  const team = g.players[controlSeat].team;
+  for (const player of g.players) {
+    if (player.team === team) player.stuck = 0;
+  }
+}
+
+function applyPlan(g, ownerSeat, plan) {
+  const owner = g.players[ownerSeat];
+  const marble = owner.marbles.find((m) => m.id === plan.marbleId);
+  if (!marble) return [];
+  const events = [];
+  events.push({
+    type: 'move',
+    seat: ownerSeat,
+    marble: marble.id,
+    from: { zone: marble.zone, p: marble.p },
+    path: plan.path.map((step) => ({ zone: step.zone, p: step.p })),
+  });
+  const end = plan.path[plan.path.length - 1];
+  marble.zone = end.zone;
+  marble.p = end.p;
+
+  for (const victim of plan.captures) {
+    const target = g.players[victim.seat].marbles.find((m) => m.id === victim.id);
+    if (!target || target.zone === 'done' || target.zone === 'base') continue;
+    events.push({
+      type: 'capture',
+      seat: victim.seat,
+      marble: target.id,
+      from: { zone: target.zone, p: target.p },
+    });
+    target.zone = 'base';
+    target.p = -1;
+  }
+  return events;
+}
+
+function applySwap(g, ownerSeat, plan) {
+  const mine = g.players[ownerSeat].marbles.find((m) => m.id === plan.own.id);
+  const theirs = g.players[plan.target.seat].marbles.find((m) => m.id === plan.target.id);
+  if (!mine || !theirs) return [];
+  const events = [{
+    type: 'swap',
+    a: { seat: ownerSeat, marble: mine.id, from: { zone: mine.zone, p: mine.p }, to: { zone: 'track', p: plan.own.p } },
+    b: {
+      seat: plan.target.seat,
+      marble: theirs.id,
+      from: { zone: theirs.zone, p: theirs.p },
+      to: { zone: 'track', p: plan.target.p },
+    },
+  }];
+  mine.p = plan.own.p;
+  theirs.p = plan.target.p;
+  return events;
+}
+
+function rerouteAssists(g) {
+  for (const player of g.players) {
+    if (!player.finished || player.assist === null || player.assist === undefined) continue;
+    const target = g.players[player.assist];
+    if (target && !target.finished) continue;
+    const mates = g.players.filter((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+    if (mates.length === 1) {
+      player.assist = mates[0].seat;
+      player.needAssistChoice = false;
+      logEvent(g, `${player.name} now backs ${mates[0].name}.`);
+    } else if (mates.length > 1) {
+      player.assist = null;
+      player.needAssistChoice = true;
+    } else {
+      player.assist = null;
+      player.needAssistChoice = false;
+    }
+  }
+}
+
+function finishPlayer(g, player) {
+  player.finished = true;
+  player.mercy = false;
+  player.needAssistChoice = false;
+  player.assist = null;
+  if (g.hands[player.seat] && g.hands[player.seat].length > 0) {
+    g.discarded += g.hands[player.seat].length;
+    g.hands[player.seat] = [];
+  }
+  logEvent(g, `${player.name} brings all four marbles home!`);
+
+  rerouteAssists(g);
+
+  const mates = g.players.filter((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+  if (mates.length === 1) {
+    player.assist = mates[0].seat;
+    logEvent(g, `${player.name} silently takes over ${mates[0].name}'s marbles.`);
+  } else if (mates.length > 1) {
+    player.needAssistChoice = true;
+  }
+
+  const teamPlayers = g.players.filter((p) => p.team === player.team);
+  if (teamPlayers.every((p) => p.finished)) {
+    g.phase = 'over';
+    g.winnerTeam = player.team;
+    logEvent(g, `Team ${player.team + 1} wins the game!`);
+  }
+}
+
+function checkPlayerDone(g, controlSeat) {
+  const player = g.players[controlSeat];
+  if (!player || player.finished) return;
+  if (player.marbles.every((m) => m.zone === 'done')) finishPlayer(g, player);
+}
+
+// ---------------------------------------------------------------- actions
+
+export function setSelection(g, seat, cardIdx, key) {
+  if (!g.players[seat]) return;
+  if (cardIdx === null || cardIdx === undefined) {
+    g.selection[seat] = null;
+    g.splitAlloc[seat] = [];
+    return;
+  }
+  g.selection[seat] = { cardIdx, key: key || null };
+  if (key !== 'split') g.splitAlloc[seat] = [];
+}
+
+export function setSplitAlloc(g, seat, alloc) {
+  g.splitAlloc[seat] = Array.isArray(alloc) ? alloc.slice(0, 7) : [];
+}
+
+export function playOption(g, seat, cardIdx, key, alloc) {
+  if (g.phase !== 'playing') return { ok: false, error: 'The game is over.' };
+  if (g.turnSeat !== seat) return { ok: false, error: 'It is not your turn.' };
+  const hand = g.hands[seat] || [];
+  const card = hand[cardIdx];
+  if (!card) return { ok: false, error: 'That card is not in your hand.' };
+  const player = g.players[seat];
+  if (player.needAssistChoice) return { ok: false, error: 'Pick a partner to assist first.' };
+
+  const controlSeat = controlSeatOf(g, seat);
+  if (controlSeat === null || controlSeat === undefined) return { ok: false, error: 'Nobody to play for.' };
+
+  const kind = kindOf(card);
+  const events = [];
+  let leftBase = false;
+
+  if (kind === 'seven' && key === 'split') {
+    const list = Array.isArray(alloc) ? alloc : [];
+    if (list.length !== 7) return { ok: false, error: 'All seven steps must be assigned.' };
+    const info = R.splitAllocInfo(g, seat, controlSeat, list);
+    if (!info.valid) return { ok: false, error: 'That step split is not legal.' };
+    for (const id of list) {
+      const found = R.findMarbleIn(g, id);
+      if (!found) return { ok: false, error: 'Unknown marble.' };
+      const plan = R.planForward(g, controlSeat, found.marble, 1);
+      if (!plan) return { ok: false, error: 'Illegal step.' };
+      events.push(...applyPlan(g, controlSeat, plan));
+    }
+  } else {
+    const options = R.optionsForCard(g, seat, cardIdx, { controlSeat });
+    const option = options.find((o) => o.key === key);
+    if (!option) return { ok: false, error: 'That move is not legal.' };
+
+    if (option.type === 'swap') {
+      const mine = g.players[controlSeat].marbles.find((m) => m.id === option.marble);
+      const targetSeat = option.targetSeat;
+      const theirs = g.players[targetSeat].marbles.find((m) => m.id === option.target);
+      const plan = R.planSwap(g, controlSeat, mine, targetSeat, theirs);
+      if (!plan) return { ok: false, error: 'That swap is not legal.' };
+      events.push(...applySwap(g, controlSeat, plan));
+      logEvent(g, `${player.name} swaps ${g.players[controlSeat].name}'s ${option.short} marble with ${g.players[targetSeat].name}.`);
+    } else {
+      let plan = null;
+      if (option.type === 'exit') {
+        plan = R.planExit(g, controlSeat);
+        leftBase = true;
+      } else if (option.type === 'back') {
+        const marble = g.players[controlSeat].marbles.find((m) => m.id === option.marble);
+        plan = R.planBackward(g, controlSeat, marble, 4);
+      } else {
+        const marble = g.players[controlSeat].marbles.find((m) => m.id === option.marble);
+        plan = R.planForward(g, controlSeat, marble, option.steps);
+      }
+      if (!plan) return { ok: false, error: 'That move is not legal.' };
+      events.push(...applyPlan(g, controlSeat, plan));
+    }
+  }
+
+  hand.splice(cardIdx, 1);
+  g.discarded += 1;
+  g.selection[seat] = null;
+  g.splitAlloc[seat] = [];
+  if (player.mercy) player.mercy = false;
+  if (leftBase) {
+    resetTeamBaseStreak(g, controlSeat);
+    logEvent(g, `${g.players[controlSeat].name} leaves base.`);
+  }
+
+  const targetName = controlSeat === seat ? '' : ` for ${g.players[controlSeat].name}`;
+  logEvent(g, `${player.name} plays ${cardLabel(card)}${targetName}.`);
+
+  checkPlayerDone(g, controlSeat);
+  if (g.phase !== 'over') advanceTurn(g);
+
+  return { ok: true, events, card };
+}
+
+export function tossHand(g, seat) {
+  if (g.phase !== 'playing') return { ok: false, error: 'The game is over.' };
+  if (g.turnSeat !== seat) return { ok: false, error: 'It is not your turn.' };
+  const player = g.players[seat];
+  const controlSeat = controlSeatOf(g, seat);
+  if (R.hasAnyMove(g, seat, controlSeat)) return { ok: false, error: 'You have a legal move - you must play.' };
+
+  const count = (g.hands[seat] || []).length;
+  g.discarded += count;
+  g.hands[seat] = [];
+  g.tossed[seat] = true;
+  g.selection[seat] = null;
+  g.splitAlloc[seat] = [];
+  const trapped = player.marbles.every((m) => m.zone === 'base');
+  if (trapped) player.stuck += 1;
+  else player.stuck = 0;
+  logEvent(g, `${player.name} throws in ${count} card${count === 1 ? '' : 's'}.`);
+  advanceTurn(g);
+  return { ok: true };
+}
+
+export function chooseAssist(g, seat, targetSeat) {
+  const player = g.players[seat];
+  if (!player || !player.finished) return { ok: false, error: 'Only finished players pick a partner.' };
+  const target = g.players[targetSeat];
+  if (!target || target.finished || target.team !== player.team || target.seat === seat) {
+    return { ok: false, error: 'Pick a teammate who is still playing.' };
+  }
+  player.assist = targetSeat;
+  player.needAssistChoice = false;
+  logEvent(g, `${player.name} silently backs ${target.name}.`);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- views
+
+// The squares a legal move will cross, used only by the acting phone's private
+// path preview. This never enters publicView, so the table cannot read a card
+// off the big screen before it is played.
+function optionPath(g, controlSeat, option) {
+  if (option.type === 'exit') return R.planExit(g, controlSeat);
+  const owner = g.players[controlSeat];
+  const marble = owner.marbles.find((m) => m.id === option.marble);
+  if (!marble) return null;
+  if (option.type === 'back') return R.planBackward(g, controlSeat, marble, 4);
+  if (option.type === 'step') return R.planForward(g, controlSeat, marble, option.steps);
+  return null;
+}
+
+export function personalView(g, seat) {
+  const player = g.players[seat];
+  const controlSeat = controlSeatOf(g, seat);
+  const isTurn = g.turnSeat === seat && g.phase === 'playing';
+  const hand = g.hands[seat] || [];
+
+  let cards = [];
+  let canToss = false;
+  if (isTurn) {
+    cards = hand.map((card, idx) => ({
+      idx,
+      card,
+      options: controlSeat === null || controlSeat === undefined
+        ? []
+        : R.optionsForCard(g, seat, idx, { controlSeat }).map((option) => {
+            const plan = optionPath(g, controlSeat, option);
+            return plan ? { ...option, path: plan.path } : option;
+          }),
+    }));
+    const hasMove = cards.some((c) => c.options.length > 0);
+    canToss = !hasMove && !player.needAssistChoice;
+  }
+
+  const selection = g.selection[seat] || null;
+  let split = null;
+  if (isTurn && selection && selection.key === 'split' && controlSeat !== null) {
+    const alloc = g.splitAlloc[seat] || [];
+    const info = R.splitAllocInfo(g, seat, controlSeat, alloc);
+    split = {
+      alloc,
+      remaining: Math.max(0, 7 - alloc.length),
+      canAdd: info.canAdd,
+      valid: info.valid,
+      complete: alloc.length === 7 && info.valid,
+    };
+  }
+
+  const teammates = g.players
+    .filter((p) => p.team === player.team && p.seat !== seat && !p.finished)
+    .map((p) => ({ seat: p.seat, name: p.name }));
+
+  return {
+    seat,
+    name: player.name,
+    team: player.team,
+    finished: player.finished,
+    isTurn,
+    controlSeat,
+    controlName: controlSeat === null || controlSeat === undefined ? null : g.players[controlSeat].name,
+    hand,
+    cards,
+    canToss,
+    mercy: player.mercy,
+    assist: player.assist,
+    needAssistChoice: Boolean(player.finished && player.needAssistChoice),
+    teammates,
+    selection,
+    split,
+    handNumber: g.handNumber,
+    handSize: g.handSize,
+  };
+}
+
+export function publicView(g) {
+  return {
+    phase: g.phase,
+    count: g.count,
+    turnSeat: g.turnSeat,
+    dealer: g.dealer,
+    handNumber: g.handNumber,
+    handSize: g.handSize,
+    deckLeft: g.deck.length,
+    discarded: g.discarded,
+    winnerTeam: g.winnerTeam,
+    players: g.players.map((p) => ({
+      seat: p.seat,
+      name: p.name,
+      team: p.team,
+      finished: p.finished,
+      home: p.marbles.filter((m) => m.zone === 'done').length,
+      base: p.marbles.filter((m) => m.zone === 'base').length,
+      onTrack: p.marbles.filter((m) => m.zone === 'track').length,
+      inHomeRow: p.marbles.filter((m) => m.zone === 'home').length,
+      assist: p.assist,
+      handCount: (g.hands[p.seat] || []).length,
+      tossed: Boolean(g.tossed[p.seat]),
+    })),
+    log: g.log.slice(-8).map((entry) => entry.text),
+    marbles: g.players.map((p) => p.marbles.map((m) => ({ id: m.id, zone: m.zone, p: m.p }))),
+  };
+}

@@ -1,0 +1,1225 @@
+// Big screen: AirConsole wiring, lobby, and canvas board rendering.
+
+import {
+  createGame,
+  playOption,
+  tossHand,
+  chooseAssist,
+  personalView,
+  publicView,
+  controlSeatOf,
+  setSelection,
+  setSplitAlloc,
+} from '../shared/engine.js';
+import { buildBoard, positionOf } from '../shared/board.js';
+import {
+  planForward,
+  planBackward,
+  planExit,
+  findSplitAlloc,
+} from '../shared/rules.js';
+import { HOME_HOLES } from '../shared/config.js';
+
+const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
+// Bay tints: a lighter shade of the same hue used for the base bays, which
+// need extra brightness to hold up when empty. Blue, purple and orange sit
+// darker than red, green and yellow, so their tints are raised furthest.
+const BASE_COLORS = ['#ff7070', '#8fd0ff', '#4ee3a0', '#ffe93f', '#d9b4ff', '#ff9a55'];
+// A finished seat recedes without becoming invisible: its fills and glows drop
+// to FINISHED_FILL, while every boundary stroke holds at FINISHED_EDGE so the
+// quadrant layout still reads across a room.
+const FINISHED_FILL = 0.62;
+const FINISHED_EDGE = 0.88;
+const FINISHED_MARBLE = 0.35;
+const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
+const TAU = Math.PI * 2;
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const panelStatus = document.getElementById('status');
+const panelPlayers = document.getElementById('players');
+const panelLog = document.getElementById('log');
+const panelActions = document.getElementById('actions');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlay-title');
+const overlayText = document.getElementById('overlay-text');
+const overlayActions = document.getElementById('overlay-actions');
+
+const params = new URLSearchParams(location.search);
+const hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+const demoParam = Number(params.get('demo') || hashParams.get('demo'));
+const demoMode = demoParam === 4 || demoParam === 6;
+
+let airconsole = null;
+let seats = [];
+let game = null;
+let board = null;
+let boardCanvas = null;
+let paused = false;
+let countdownEnds = 0;
+let visual = {};
+let tweens = [];
+// The marble the acting phone is currently pointing at. Only its current slot
+// is shared, so the table learns nothing about cards or destinations.
+let focusMarble = null;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+let demoRunning = false;
+let botTimer = null;
+const LOBBY_DELAY = 12000;
+
+// ------------------------------------------------------------------ helpers
+
+function rgba(hex, alpha) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function colorOf(seat) {
+  return COLORS[seat % COLORS.length];
+}
+
+function marbleInfo(id) {
+  const m = /^s(\d+)m(\d+)$/.exec(id || '');
+  if (!m) return { seat: 0, idx: 0 };
+  return { seat: Number(m[1]), idx: Number(m[2]) };
+}
+
+function roundRect(c, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + radius, y);
+  c.arcTo(x + w, y, x + w, y + h, radius);
+  c.arcTo(x + w, y + h, x, y + h, radius);
+  c.arcTo(x, y + h, x, y, radius);
+  c.arcTo(x, y, x + w, y, radius);
+  c.closePath();
+}
+
+// ------------------------------------------------------------------ boot
+
+async function loadSdk() {
+  if (window.AirConsole) return true;
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = SDK_URL;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+}
+
+function demoOverlay(title, text) {
+  const go = (count) => () => {
+    overlay.hidden = true;
+    startDemo(count);
+  };
+  showOverlay(title, text, [
+    { label: 'Demo: 4 players', action: go(4) },
+    { label: 'Demo: 6 players', action: go(6) },
+  ]);
+}
+
+async function boot() {
+  if (demoMode) {
+    startDemo(demoParam);
+  } else if (window.parent === window) {
+    demoOverlay(
+      'Run this screen in AirConsole',
+      'Gotcha is an AirConsole game: the phones join through the AirConsole app and the screen runs inside the simulator. You can preview the board with bot players instead.'
+    );
+  } else {
+    const ok = await loadSdk();
+    if (ok && window.AirConsole) {
+      airconsole = new window.AirConsole();
+      airconsole.onConnect = handleConnect;
+      airconsole.onDisconnect = handleDisconnect;
+      airconsole.onMessage = handleMessage;
+    } else {
+      demoOverlay(
+        'No AirConsole',
+        'The AirConsole SDK could not be loaded. Open this screen inside the AirConsole simulator, or run the local board demo.'
+      );
+    }
+  }
+  evaluateLobby();
+  updatePanel();
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ lobby
+
+function activeSeats() {
+  return seats.filter((s) => s.online).sort((a, b) => a.seat - b.seat);
+}
+
+// Human controllers only. Bots are seated once a match starts.
+function liveSeats() {
+  return seats.filter((s) => !s.bot && s.online).sort((a, b) => a.seat - b.seat);
+}
+
+function isBot(seat) {
+  const rec = seats[seat];
+  return Boolean(rec && rec.bot);
+}
+
+function repackSeats() {
+  if (game) return;
+  seats.sort((a, b) => a.seat - b.seat);
+  seats.forEach((s, i) => {
+    s.seat = i;
+  });
+}
+
+function handleConnect(deviceId) {
+  let rec = seats.find((s) => s.deviceId === deviceId);
+  if (!rec) {
+    if (game) {
+      sendStateTo(deviceId);
+      return;
+    }
+    rec = {
+      deviceId,
+      seat: seats.length,
+      name: (airconsole.getNickname(deviceId) || '').trim() || `Player ${seats.length + 1}`,
+      online: true,
+      bot: false,
+    };
+    seats.push(rec);
+    repackSeats();
+    // Give late joiners a fresh window before the match starts.
+    countdownEnds = performance.now() + LOBBY_DELAY;
+  }
+  rec.online = true;
+  pushLobbyState(deviceId);
+  evaluateLobby();
+  sendAll();
+}
+
+function handleDisconnect(deviceId) {
+  const rec = seats.find((s) => s.deviceId === deviceId);
+  if (!rec) return;
+  rec.online = false;
+  if (!game) repackSeats();
+  updatePause();
+  evaluateLobby();
+  sendAll();
+}
+
+function evaluateLobby() {
+  if (game) return;
+  const live = liveSeats().length;
+  if (live >= 1) {
+    if (!countdownEnds) countdownEnds = performance.now() + LOBBY_DELAY;
+  } else {
+    countdownEnds = 0;
+  }
+  updatePanel();
+}
+
+// Any mix of 1-6 phones starts a full match: 1-4 phones fill a 4 player game,
+// 5-6 phones fill a 6 player game, and every empty seat becomes a bot.
+function beginGame() {
+  const live = liveSeats().slice(0, 6);
+  if (live.length === 0) return false;
+  startMatch(live, live.length <= 4 ? 4 : 6);
+  return true;
+}
+
+function startMatch(live, count) {
+  seats = live.map((rec, i) => ({ ...rec, seat: i, bot: Boolean(rec.bot), online: true }));
+  for (let i = seats.length; i < count; i += 1) {
+    seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
+  }
+  countdownEnds = 0;
+  paused = false;
+  focusMarble = null;
+  game = createGame(count, seats.map((s) => s.name));
+  board = buildBoard(count, game.trackLength);
+  boardCanvas = null;
+  resetVisual();
+  overlay.hidden = true;
+  updatePanel();
+  sendAll();
+  scheduleBots();
+}
+
+function startDemo(count) {
+  demoRunning = true;
+  const bots = [];
+  for (let i = 0; i < count; i += 1) {
+    bots.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
+  }
+  startMatch(bots, count);
+}
+
+function resetToLobby() {
+  game = null;
+  board = null;
+  boardCanvas = null;
+  countdownEnds = 0;
+  paused = false;
+  demoRunning = false;
+  focusMarble = null;
+  if (botTimer) {
+    clearTimeout(botTimer);
+    botTimer = null;
+  }
+  seats = seats.filter((s) => !s.bot);
+  if (demoMode) {
+    startDemo(demoParam);
+    return;
+  }
+  repackSeats();
+  evaluateLobby();
+  sendAll();
+}
+
+// ------------------------------------------------------------------ messaging
+
+function updatePause() {
+  if (!game) {
+    paused = false;
+    return;
+  }
+  const offline = seats.filter((s) => s.online === false);
+  paused = offline.length > 0;
+  if (paused) {
+    showOverlay('Waiting for players', `${offline.map((s) => s.name).join(', ')} disconnected. The game is paused.`);
+  } else if (game.phase !== 'over') {
+    overlay.hidden = true;
+  }
+  scheduleBots();
+}
+
+function summaryOf(g) {
+  const pub = publicView(g);
+  delete pub.marbles;
+  return pub;
+}
+
+function sendStateTo(deviceId) {
+  if (!game || !airconsole) return;
+  const rec = seats.find((s) => s.deviceId === deviceId);
+  if (!rec || rec.seat >= game.count) return;
+  airconsole.message(deviceId, {
+    t: 'state',
+    pub: summaryOf(game),
+    you: personalView(game, rec.seat),
+  });
+}
+
+// Minimal state so a freshly joined phone can show the lobby instead of
+// hanging on "connecting".
+function pushLobbyState(deviceId) {
+  if (!airconsole || game) return;
+  const rec = seats.find((s) => s.deviceId === deviceId);
+  if (!rec) return;
+  airconsole.message(deviceId, {
+    t: 'state',
+    pub: { phase: 'lobby', handNumber: 0, handSize: 0, turnSeat: 0, winnerTeam: null, players: [] },
+    you: {
+      seat: rec.seat,
+      name: rec.name,
+      team: rec.seat % 2,
+      finished: false,
+      isTurn: false,
+      controlSeat: null,
+      controlName: null,
+      hand: [],
+      cards: [],
+      canToss: false,
+      mercy: false,
+      assist: null,
+      needAssistChoice: false,
+      teammates: [],
+      selection: null,
+      split: null,
+      handNumber: 0,
+      handSize: 0,
+    },
+  });
+}
+
+function sendAll() {
+  settleBotAssists();
+  if (game && airconsole) {
+    const pub = summaryOf(game);
+    for (const rec of seats) {
+      if (!rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
+      if (rec.seat >= game.count) continue;
+      airconsole.message(rec.deviceId, { t: 'state', pub, you: personalView(game, rec.seat) });
+    }
+  }
+  updatePanel();
+  updatePause();
+  if (game && game.phase === 'over') {
+    const teamName = game.winnerTeam === null ? '' : `Team ${game.winnerTeam + 1}`;
+    showOverlay('Game over', `${teamName} brought every marble home.`, [
+      { label: 'Play again', action: resetToLobby },
+    ]);
+  }
+}
+
+function flashError(deviceId, message) {
+  if (airconsole && deviceId !== null && deviceId !== undefined) {
+    airconsole.message(deviceId, { t: 'error', msg: message });
+  }
+}
+
+function handleMessage(deviceId, data) {
+  if (!data || typeof data !== 'object') return;
+  const rec = seats.find((s) => s.deviceId === deviceId);
+  if (data.t === 'hello') {
+    if (game) sendStateTo(deviceId);
+    else pushLobbyState(deviceId);
+    return;
+  }
+  if (!rec || rec.bot || !game) return;
+  if (rec.seat >= game.count) return;
+  if (paused || game.phase === 'over') return;
+
+  const seat = rec.seat;
+  switch (data.t) {
+    case 'select':
+      if (data.cardIdx === undefined || data.cardIdx === null) focusMarble = null;
+      setSelection(game, seat, data.cardIdx === undefined ? null : data.cardIdx, data.key || null);
+      sendAll();
+      break;
+    case 'focus': {
+      // A phone may only point at a marble its player is allowed to move; the
+      // guard also drops anything stale after a turn change.
+      const control = controlSeatOf(game, seat);
+      const owner = control === null || control === undefined ? null : game.players[control];
+      const id = typeof data.marble === 'string' ? data.marble : null;
+      focusMarble = id && owner && owner.marbles.some((m) => m.id === id) ? { seat: owner.seat, id } : null;
+      break;
+    }
+    case 'alloc':
+      setSplitAlloc(game, seat, data.alloc);
+      sendAll();
+      break;
+    case 'play': {
+      focusMarble = null;
+      const result = playOption(game, seat, data.cardIdx, data.key, data.alloc);
+      if (!result.ok) {
+        flashError(deviceId, result.error);
+      } else {
+        animateEvents(result.events);
+      }
+      sendAll();
+      scheduleBots();
+      break;
+    }
+    case 'toss': {
+      focusMarble = null;
+      const result = tossHand(game, seat);
+      if (!result.ok) flashError(deviceId, result.error);
+      sendAll();
+      scheduleBots();
+      break;
+    }
+    case 'assist': {
+      const result = chooseAssist(game, seat, data.target);
+      if (!result.ok) flashError(deviceId, result.error);
+      sendAll();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ------------------------------------------------------------------ animation
+
+function resetVisual() {
+  visual = {};
+  tweens = [];
+  if (!game || !board) return;
+  for (const player of game.players) {
+    for (const marble of player.marbles) {
+      visual[marble.id] = positionOf(board, player.seat, marble.idx, marble.zone, marble.p);
+    }
+  }
+}
+
+function animateEvents(events) {
+  if (!board) return;
+  const now = performance.now();
+  let cursor = 0;
+  for (const ev of events) {
+    if (ev.type === 'move') {
+      const info = marbleInfo(ev.marble);
+      let from = visual[ev.marble] || positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
+      let start = now + cursor;
+      for (const step of ev.path) {
+        const to = positionOf(board, ev.seat, info.idx, step.zone, step.p);
+        tweens.push({ id: ev.marble, from, to, start, dur: 92 });
+        from = to;
+        start += 92;
+      }
+      cursor = Math.max(cursor, start - now);
+    } else if (ev.type === 'capture') {
+      const info = marbleInfo(ev.marble);
+      const from = visual[ev.marble] || positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
+      const to = positionOf(board, ev.seat, info.idx, 'base', -1);
+      tweens.push({ id: ev.marble, from, to, start: now + cursor, dur: 300, hop: true });
+      cursor += 140;
+    } else if (ev.type === 'swap') {
+      const a = marbleInfo(ev.a.marble);
+      const b = marbleInfo(ev.b.marble);
+      const toA = positionOf(board, ev.a.seat, a.idx, 'track', ev.a.to.p);
+      const toB = positionOf(board, ev.b.seat, b.idx, 'track', ev.b.to.p);
+      tweens.push({ id: ev.a.marble, from: visual[ev.a.marble] || toA, to: toA, start: now + cursor, dur: 380 });
+      tweens.push({ id: ev.b.marble, from: visual[ev.b.marble] || toB, to: toB, start: now + cursor, dur: 380 });
+      cursor += 420;
+    }
+  }
+}
+
+function applyTweens(now) {
+  for (let i = tweens.length - 1; i >= 0; i -= 1) {
+    const tw = tweens[i];
+    if (now < tw.start) continue;
+    const t = Math.min(1, (now - tw.start) / tw.dur);
+    const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    visual[tw.id] = {
+      x: tw.from.x + (tw.to.x - tw.from.x) * e,
+      y: tw.from.y + (tw.to.y - tw.from.y) * e,
+    };
+    if (tw.hop) visual[tw.id].y -= Math.sin(Math.PI * t) * 26;
+    if (t >= 1) tweens.splice(i, 1);
+  }
+}
+
+// ------------------------------------------------------------------ rendering
+
+function renderStatic() {
+  if (!board) return;
+  const S = 2;
+  boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 1000 * S;
+  boardCanvas.height = 1000 * S;
+  const c = boardCanvas.getContext('2d');
+  c.setTransform(S, 0, 0, S, 0, 0);
+  const holeR = board.holeRadius;
+
+  const grad = c.createLinearGradient(0, 0, 1000, 1000);
+  grad.addColorStop(0, '#141a25');
+  grad.addColorStop(1, '#0a0e15');
+  roundRect(c, 6, 6, 988, 988, 46);
+  c.fillStyle = grad;
+  c.fill();
+  c.lineWidth = 3;
+  c.strokeStyle = '#212b3b';
+  c.stroke();
+
+  // One continuous groove under the holes so the meander reads as a road.
+  c.beginPath();
+  board.track.forEach((point, i) => (i === 0 ? c.moveTo(point.x, point.y) : c.lineTo(point.x, point.y)));
+  c.closePath();
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  c.lineWidth = holeR * 2 + 16;
+  c.strokeStyle = 'rgba(96, 132, 180, 0.10)';
+  c.stroke();
+  c.lineWidth = holeR * 2 + 5;
+  c.strokeStyle = 'rgba(120, 160, 215, 0.07)';
+  c.stroke();
+
+  for (let i = 0; i < board.track.length; i += 1) {
+    const point = board.track[i];
+    const tick = i % 5 === 0;
+    const decade = i % 10 === 0;
+    if (tick) {
+      // Counting aid: a radial tick out of every fifth hole, longer every tenth.
+      const dx = point.x - 500;
+      const dy = point.y - 500;
+      const len = Math.hypot(dx, dy) || 1;
+      const inner = holeR + 3;
+      const outer = holeR + (decade ? 17 : 11);
+      c.beginPath();
+      c.moveTo(point.x + (dx / len) * inner, point.y + (dy / len) * inner);
+      c.lineTo(point.x + (dx / len) * outer, point.y + (dy / len) * outer);
+      c.lineCap = 'round';
+      c.lineWidth = decade ? 4.5 : 2.5;
+      c.strokeStyle = decade ? 'rgba(255, 210, 87, 0.8)' : 'rgba(255, 210, 87, 0.4)';
+      c.stroke();
+    }
+    c.beginPath();
+    c.arc(point.x, point.y, holeR, 0, TAU);
+    c.fillStyle = tick ? '#1d2634' : '#151c27';
+    c.fill();
+    c.lineWidth = tick ? 2.4 : 1.8;
+    c.strokeStyle = tick ? 'rgba(164, 200, 250, 0.45)' : 'rgba(66, 86, 112, 0.7)';
+    c.stroke();
+    if (decade) {
+      c.beginPath();
+      c.arc(point.x, point.y, holeR * 0.32, 0, TAU);
+      c.fillStyle = 'rgba(255, 210, 87, 0.4)';
+      c.fill();
+    }
+  }
+
+  c.beginPath();
+  c.arc(500, 500, 84, 0, TAU);
+  c.fillStyle = 'rgba(255,255,255,0.025)';
+  c.fill();
+  c.lineWidth = 2;
+  c.strokeStyle = 'rgba(255,255,255,0.07)';
+  c.stroke();
+
+  c.fillStyle = 'rgba(255,210,87,0.35)';
+  c.font = '700 22px "Trebuchet MS", sans-serif';
+  c.textAlign = 'center';
+  c.fillText('GOTCHA', 500, 508);
+}
+
+function drawSeatDecorations(now) {
+  const holeR = board.holeRadius;
+  for (const player of game.players) {
+    const seat = player.seat;
+    const color = colorOf(seat);
+    const bay = BASE_COLORS[seat % BASE_COLORS.length];
+    const fillAlpha = player.finished ? FINISHED_FILL : 1;
+    const edgeAlpha = player.finished ? FINISHED_EDGE : 1;
+    const base = board.bases[seat];
+    const laneAngle = Math.atan2(base.dir.y, base.dir.x);
+    const active = game.turnSeat === seat && game.phase === 'playing';
+    const pulse = 0.5 + 0.5 * Math.sin(now / 320);
+    const branch = base.branch;
+    const start = board.starts[seat];
+    const laneW = holeR * 2 + 30;
+
+    // Entry rail: keeps the side-room base visually tied to its start spot
+    // without cutting through the home lane or reading as part of the track.
+    const railFrom = {
+      x: base.center.x + base.entry.x * 58,
+      y: base.center.y + base.entry.y * 58,
+    };
+    const railTo = {
+      x: start.x - base.entry.x * (holeR + 18),
+      y: start.y - base.entry.y * (holeR + 18),
+    };
+    const railLength = Math.hypot(railTo.x - railFrom.x, railTo.y - railFrom.y);
+    if (railLength > 12) {
+      ctx.save();
+      ctx.globalAlpha = edgeAlpha;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(railFrom.x, railFrom.y);
+      ctx.lineTo(railTo.x, railTo.y);
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = rgba(color, 0.16);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(railFrom.x, railFrom.y);
+      ctx.lineTo(railTo.x, railTo.y);
+      ctx.setLineDash([12, 10]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = rgba(color, active ? 0.85 : 0.66);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Chevrons point at the start spot, the way the marble will travel.
+      const perp = { x: -base.entry.y, y: base.entry.x };
+      for (const t of [0.52, 0.8]) {
+        const at = {
+          x: railFrom.x + (railTo.x - railFrom.x) * t,
+          y: railFrom.y + (railTo.y - railFrom.y) * t,
+        };
+        const size = 8;
+        ctx.beginPath();
+        ctx.moveTo(at.x - base.entry.x * size + perp.x * size, at.y - base.entry.y * size + perp.y * size);
+        ctx.lineTo(at.x + base.entry.x * size, at.y + base.entry.y * size);
+        ctx.lineTo(at.x - base.entry.x * size - perp.x * size, at.y - base.entry.y * size - perp.y * size);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rgba(color, active ? 1 : 0.78);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Home lane: a long, bold, glowing colour channel running all the way to
+    // the inner gate. This is the visual endpoint of the whole quadrant.
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.translate(branch.x, branch.y);
+    ctx.rotate(laneAngle);
+    const laneFrom = 16;
+    const laneTo = board.homeLength + 22;
+    roundRect(ctx, laneFrom, -laneW / 2, laneTo - laneFrom, laneW, laneW / 2);
+    const laneGrad = ctx.createLinearGradient(laneFrom, 0, laneTo, 0);
+    laneGrad.addColorStop(0, rgba(color, 0.14));
+    laneGrad.addColorStop(0.5, rgba(color, 0.38));
+    laneGrad.addColorStop(1, rgba(color, 0.85));
+    ctx.fillStyle = laneGrad;
+    ctx.shadowColor = rgba(color, 0.9);
+    ctx.shadowBlur = active ? 34 + 22 * pulse : 24;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    // Bold frame: a soft outer edge under a crisp colour line.
+    ctx.globalAlpha = edgeAlpha;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = rgba(color, 0.2);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = rgba(color, active ? 1 : 0.9);
+    ctx.stroke();
+    roundRect(ctx, laneFrom + 7, -laneW / 2 + 8, laneTo - laneFrom - 14, laneW - 16, laneW / 2 - 8);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = rgba('#ffffff', active ? 0.26 : 0.14);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(color, 0.7);
+    ctx.lineWidth = 3;
+    for (let d = board.homeStart + 24; d < board.homeLength - 18; d += 36) {
+      ctx.beginPath();
+      ctx.moveTo(d - 8, -9);
+      ctx.lineTo(d + 5, 0);
+      ctx.lineTo(d - 8, 9);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // The gate gets a halo ring so the safe zone reads as a destination.
+    const gateHole = board.homes[seat][HOME_HOLES - 1];
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.beginPath();
+    ctx.arc(gateHole.x, gateHole.y, holeR + 32, 0, TAU);
+    const gateGlow = ctx.createRadialGradient(gateHole.x, gateHole.y, holeR, gateHole.x, gateHole.y, holeR + 32);
+    gateGlow.addColorStop(0, rgba(color, 0.3));
+    gateGlow.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = gateGlow;
+    ctx.fill();
+    // The dashed ring marks the destination, so it survives the fade.
+    ctx.globalAlpha = edgeAlpha;
+    ctx.beginPath();
+    ctx.arc(gateHole.x, gateHole.y, holeR + 20, 0, TAU);
+    ctx.setLineDash([4, 7]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = rgba(color, active ? 0.85 : 0.6);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Home holes: dark sockets on the lane, the gate lit up as the goal.
+    for (let i = 0; i < HOME_HOLES; i += 1) {
+      const hole = board.homes[seat][i];
+      const gate = i === HOME_HOLES - 1;
+      const radius = gate ? holeR + 8 : holeR * 0.96;
+      ctx.save();
+      ctx.globalAlpha = fillAlpha;
+      if (gate) {
+        ctx.shadowColor = rgba(color, 1);
+        ctx.shadowBlur = active ? 28 + 16 * pulse : 22;
+      }
+      ctx.beginPath();
+      ctx.arc(hole.x, hole.y, radius, 0, TAU);
+      ctx.fillStyle = gate ? rgba(color, 0.82) : '#0b1119';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = gate ? 4 : 2.6;
+      ctx.strokeStyle = gate ? '#ffffff' : rgba(color, 0.98);
+      ctx.stroke();
+      if (gate) {
+        ctx.beginPath();
+        ctx.arc(hole.x, hole.y, radius + 8, 0, TAU);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = rgba(color, 0.68);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(hole.x, hole.y, radius * 0.42, 0, TAU);
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Base: a launch bay that stays lit even when empty or bot-held, so every
+    // quadrant boundary is readable from the back of the room.
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.translate(base.center.x, base.center.y);
+    ctx.rotate(base.angle);
+    roundRect(ctx, -60, -60, 120, 120, 22);
+    const bayGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, 88);
+    bayGrad.addColorStop(0, rgba(bay, active ? 0.4 : 0.3));
+    bayGrad.addColorStop(1, rgba(bay, 0.14));
+    ctx.fillStyle = bayGrad;
+    ctx.shadowColor = rgba(bay, 0.75);
+    ctx.shadowBlur = active ? 30 + 14 * pulse : 19;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    // The bay edge is a boundary mark, so it stays strong when finished.
+    ctx.globalAlpha = edgeAlpha;
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = rgba(bay, active ? 1 : 0.92);
+    ctx.stroke();
+    roundRect(ctx, -49, -49, 98, 98, 16);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = rgba('#ffffff', 0.2);
+    ctx.stroke();
+    // Dashed halo keeps the bay visible against the dark side room.
+    ctx.beginPath();
+    ctx.arc(0, 0, 72, 0, TAU);
+    ctx.setLineDash([5, 7]);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = rgba(bay, active ? 0.68 : 0.44);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // A small chevron on the launch edge, continuing the entry rail.
+    ctx.beginPath();
+    ctx.moveTo(38, -13);
+    ctx.lineTo(52, 0);
+    ctx.lineTo(38, 13);
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = rgba(bay, active ? 1 : 0.88);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    for (const slot of base.slots) {
+      ctx.beginPath();
+      ctx.arc(slot.x, slot.y, holeR * 0.92, 0, TAU);
+      const slotGrad = ctx.createRadialGradient(
+        slot.x,
+        slot.y - holeR * 0.3,
+        2,
+        slot.x,
+        slot.y,
+        holeR * 0.92
+      );
+      slotGrad.addColorStop(0, rgba(bay, 0.44));
+      slotGrad.addColorStop(1, '#0b1119');
+      ctx.fillStyle = slotGrad;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = rgba(bay, 0.92);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Name label sits inside the board, clear of the outer track.
+    const inward = {
+      x: board.center.x - base.center.x,
+      y: board.center.y - base.center.y,
+    };
+    const inwardLen = Math.hypot(inward.x, inward.y) || 1;
+    const labelX = base.center.x + (inward.x / inwardLen) * 88;
+    const labelY = base.center.y + (inward.y / inwardLen) * 88 + 5;
+    ctx.save();
+    ctx.globalAlpha = edgeAlpha;
+    ctx.font = '700 15px "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    const label = player.name.slice(0, 12);
+    const labelW = ctx.measureText(label).width;
+    roundRect(ctx, labelX - labelW / 2 - 8, labelY - 16, labelW + 16, 24, 12);
+    ctx.fillStyle = 'rgba(8,12,18,0.78)';
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = rgba(color, 0.5);
+    ctx.stroke();
+    ctx.fillStyle = rgba(color, 1);
+    ctx.fillText(label, labelX, labelY);
+    ctx.restore();
+
+    // Start spot: a large coloured pad with a halo and a launch ring.
+    ctx.save();
+    ctx.globalAlpha = edgeAlpha;
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, holeR + 4, 0, TAU);
+    ctx.fillStyle = rgba(color, 0.34);
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = rgba(color, 1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, holeR + 13, 0, TAU);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = rgba(color, 0.5);
+    ctx.stroke();
+    ctx.restore();
+
+    // A finished seat is never the one on turn, so the gold focus ring is only
+    // drawn for live seats.
+    if (active && !player.finished) {
+      ctx.save();
+      ctx.translate(base.center.x, base.center.y);
+      ctx.rotate(base.angle);
+      roundRect(ctx, -66, -66, 132, 132, 26);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = rgba('#ffd257', 0.35 + 0.45 * pulse);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function stackingOffset(list, index) {
+  if (list.length <= 1) return { x: 0, y: 0 };
+  const angle = (TAU * index) / list.length - Math.PI / 2;
+  const radius = board.holeRadius * (list.length <= 2 ? 0.55 : 0.8);
+  return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+function drawMarbles(now) {
+  const buckets = new Map();
+  for (const player of game.players) {
+    for (const marble of player.marbles) {
+      if (marble.zone !== 'track') continue;
+      const cell = ((player.startIndex + marble.p) % board.trackLength + board.trackLength) % board.trackLength;
+      if (!buckets.has(cell)) buckets.set(cell, []);
+      buckets.get(cell).push(marble.id);
+    }
+  }
+
+  // The phone highlight is anchored to where a marble sits right now: the
+  // board never shows a destination, a path or a card, so opponents learn
+  // nothing more than "this marble is being looked at".
+  const controlSeat =
+    game.turnSeat === undefined || game.turnSeat === null ? null : controlSeatOf(game, game.turnSeat);
+  const focused = focusMarble && focusMarble.seat === controlSeat ? focusMarble.id : null;
+  const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+
+  for (const player of game.players) {
+    const dim = player.finished ? FINISHED_MARBLE : 1;
+    const color = colorOf(player.seat);
+    for (const marble of player.marbles) {
+      const pos = visual[marble.id] || positionOf(board, player.seat, marble.idx, marble.zone, marble.p);
+      let offset = { x: 0, y: 0 };
+      if (marble.zone === 'track') {
+        const cell = ((player.startIndex + marble.p) % board.trackLength + board.trackLength) % board.trackLength;
+        const list = buckets.get(cell) || [marble.id];
+        offset = stackingOffset(list, list.indexOf(marble.id));
+      }
+      const r = marble.zone === 'done' ? board.holeRadius * 0.6 : board.marbleRadius;
+      const x = pos.x + offset.x;
+      const y = pos.y + offset.y;
+      const isFocus = focused === marble.id;
+
+      if (isFocus) {
+        const halo = r * (1.7 + 0.35 * pulse);
+        const glow = ctx.createRadialGradient(x, y, r * 0.55, x, y, halo);
+        glow.addColorStop(0, rgba(color, 0.5 + 0.25 * pulse));
+        glow.addColorStop(0.55, rgba(color, 0.26 + 0.1 * pulse));
+        glow.addColorStop(1, rgba(color, 0));
+        ctx.save();
+        ctx.globalAlpha = dim;
+        ctx.beginPath();
+        ctx.arc(x, y, halo, 0, TAU);
+        ctx.fillStyle = glow;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = dim;
+      ctx.beginPath();
+      ctx.arc(x, y + 2, r, 0, TAU);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fill();
+      const grad = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.15, x, y, r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.28, color);
+      grad.addColorStop(1, rgba(color, 0.85));
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(6,10,16,0.75)';
+      ctx.stroke();
+      if (isFocus) {
+        ctx.globalAlpha = dim * (0.5 + 0.5 * pulse);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.42, 0, TAU);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+}
+
+function planOf(controlSeat, option) {
+  const player = game.players[controlSeat];
+  if (option.type === 'exit') return planExit(game, controlSeat);
+  if (option.type === 'back') {
+    const marble = player.marbles.find((m) => m.id === option.marble);
+    return planBackward(game, controlSeat, marble, 4);
+  }
+  if (option.type === 'step') {
+    const marble = player.marbles.find((m) => m.id === option.marble);
+    return planForward(game, controlSeat, marble, option.steps);
+  }
+  return null;
+}
+
+function drawLobby(now) {
+  const live = liveSeats().length;
+  const count = live === 0 ? 0 : live <= 4 ? 4 : 6;
+  ctx.save();
+  ctx.translate(0, 0);
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.textAlign = 'center';
+  ctx.font = '700 62px "Trebuchet MS", sans-serif';
+  ctx.fillText('GOTCHA', 500, 424);
+  ctx.font = '400 24px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(200,215,235,0.85)';
+  ctx.fillText(
+    count
+      ? `${count}-player match · ${live} phone${live === 1 ? '' : 's'} + ${count - live} bot${count - live === 1 ? '' : 's'}`
+      : 'Waiting for the first controller…',
+    500,
+    472
+  );
+  ctx.font = '400 18px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(160,180,205,0.75)';
+  ctx.fillText('Join with the AirConsole app — empty seats fill with bots', 500, 510);
+
+  for (let i = 0; i < live; i += 1) {
+    const seat = liveSeats()[i].seat;
+    const x = 500 - (live - 1) * 34 + i * 68;
+    ctx.beginPath();
+    ctx.arc(x, 560, 16, 0, TAU);
+    ctx.fillStyle = rgba(colorOf(seat), 0.9);
+    ctx.fill();
+  }
+
+  if (countdownEnds) {
+    const left = Math.max(0, Math.ceil((countdownEnds - now) / 1000));
+    ctx.font = '700 30px "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#ffd257';
+    ctx.fillText(`Starting in ${left}…`, 500, 630);
+  }
+  ctx.restore();
+}
+
+function frame(now) {
+  if (countdownEnds && !game && now >= countdownEnds) {
+    if (!beginGame()) countdownEnds = 0;
+  }
+  applyTweens(now);
+
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (width > 0 && height > 0) {
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const side = Math.min(width, height) - 12;
+    const ox = (width - side) / 2;
+    const oy = (height - side) / 2;
+    const scale = side / 1000;
+
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    if (!game) {
+      drawLobby(now);
+    } else {
+      if (!boardCanvas) renderStatic();
+      if (boardCanvas) ctx.drawImage(boardCanvas, 0, 0, 1000, 1000);
+      drawSeatDecorations(now);
+      drawMarbles(now);
+    }
+    ctx.restore();
+  }
+
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ panel
+
+function updatePanel() {
+  if (!game) {
+    const live = liveSeats().length;
+    const count = live === 0 ? 0 : live <= 4 ? 4 : 6;
+    panelStatus.innerHTML =
+      `<b>Lobby</b><br>${live} phone${live === 1 ? '' : 's'} connected` +
+      (count
+        ? ` &middot; ${count}-player match with ${count - live} bot${count - live === 1 ? '' : 's'}<br>`
+        : '.<br>') +
+      (countdownEnds ? 'Starting shortly&hellip;' : 'Join with 1-6 phones; empty seats become bots.');
+    panelPlayers.innerHTML = seats
+      .map(
+        (s) =>
+          `<div class="player"><span class="chip" style="background:${colorOf(s.seat)}"></span>` +
+          `<span class="name">${escapeHtml(s.name)}</span></div>`
+      )
+      .join('');
+    panelLog.innerHTML = '<div>Open the AirConsole app and join with your phone.</div>';
+    panelActions.innerHTML =
+      (live ? '<button class="gold" id="startnow">Start now</button>' : '') +
+      '<button id="demo4">4p demo</button><button id="demo6">6p demo</button>';
+    const start = document.getElementById('startnow');
+    if (start) start.onclick = () => beginGame();
+    const d4 = document.getElementById('demo4');
+    const d6 = document.getElementById('demo6');
+    if (d4) d4.onclick = () => startDemo(4);
+    if (d6) d6.onclick = () => startDemo(6);
+    return;
+  }
+
+  const turn = game.players[game.turnSeat];
+  const dealer = game.players[game.dealer];
+  const finishedSeats = game.players.filter((p) => p.finished).map((p) => p.name);
+  panelStatus.innerHTML =
+    `<b>Hand ${game.handNumber}</b> &middot; ${game.handSize} cards<br>` +
+    `Dealer: ${escapeHtml(dealer.name)}<br>` +
+    `Turn: <b style="color:${colorOf(game.turnSeat)}">${escapeHtml(turn.name)}</b><br>` +
+    `Deck left: ${game.deck.length}` +
+    (finishedSeats.length ? `<br>Home: ${escapeHtml(finishedSeats.join(', '))}` : '');
+
+  panelPlayers.innerHTML = game.players
+    .map((player) => {
+      const home = player.marbles.filter((m) => m.zone === 'done').length;
+      const dots = Array.from({ length: 4 }, (_, i) => `<span class="dot ${i < home ? 'on' : ''}"></span>`).join('');
+      const assist = player.assist !== null ? ` &rarr; ${escapeHtml(game.players[player.assist].name)}` : '';
+      return (
+        `<div class="player ${game.turnSeat === player.seat ? 'active' : ''} ${player.finished ? 'done' : ''}">` +
+        `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
+        `<span class="name">${escapeHtml(player.name)}${assist}</span>` +
+        (isBot(player.seat) ? '<span class="tag">bot</span>' : '') +
+        `<span class="dots">${dots}</span></div>`
+      );
+    })
+    .join('');
+
+  panelLog.innerHTML = game.log
+    .slice(-8)
+    .map((entry) => `<div>${escapeHtml(entry.text)}</div>`)
+    .join('');
+
+  panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Play again</button>' : '';
+  const again = document.getElementById('again');
+  if (again) again.onclick = resetToLobby;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function showOverlay(title, text, actions) {
+  overlayTitle.textContent = title;
+  overlayText.textContent = text;
+  overlayActions.innerHTML = '';
+  for (const action of actions || []) {
+    const button = document.createElement('button');
+    button.className = 'gold';
+    button.textContent = action.label;
+    button.style.marginTop = '14px';
+    button.onclick = action.action;
+    overlayActions.appendChild(button);
+  }
+  overlay.hidden = false;
+}
+
+// ------------------------------------------------------------------ demo bots
+
+// Any seat without a live phone is played by the bot, in demo mode and in a
+// live AirConsole match alike.
+function scheduleBots() {
+  if (botTimer) {
+    clearTimeout(botTimer);
+    botTimer = null;
+  }
+  if (!game || game.phase !== 'playing' || paused) return;
+  const rec = seats[game.turnSeat];
+  if (!rec || !rec.bot) return;
+  botTimer = setTimeout(botStep, 900);
+}
+
+// A finished bot still has to pick a teammate to back before it goes quiet.
+function settleBotAssists() {
+  if (!game) return;
+  for (const rec of seats) {
+    if (!rec.bot) continue;
+    const player = game.players[rec.seat];
+    if (!player || !player.finished || !player.needAssistChoice) continue;
+    const mate = game.players.find((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+    if (mate) chooseAssist(game, rec.seat, mate.seat);
+  }
+}
+
+function botStep() {
+  botTimer = null;
+  if (!game || game.phase !== 'playing' || paused) return;
+  const rec = seats[game.turnSeat];
+  if (!rec || !rec.bot) return;
+  const seat = game.turnSeat;
+  const view = personalView(game, seat);
+
+  if (view.needAssistChoice) {
+    if (view.teammates[0]) chooseAssist(game, seat, view.teammates[0].seat);
+    sendAll();
+    scheduleBots();
+    return;
+  }
+
+  const control = controlSeatOf(game, seat);
+  if (game.selection[seat]) setSelection(game, seat, null, null);
+
+  const pool = [];
+  for (const card of view.cards) {
+    for (const option of card.options) {
+      let weight = 1;
+      const plan = option.type === 'swap' ? null : planOf(control, option);
+      if (plan) weight += plan.captures.length * 9;
+      if (option.type === 'exit') weight += 3;
+      if (option.type === 'split') weight += 2;
+      pool.push({ cardIdx: card.idx, option, weight });
+    }
+  }
+
+  if (pool.length === 0) {
+    tossHand(game, seat);
+    sendAll();
+    scheduleBots();
+    return;
+  }
+
+  const total = pool.reduce((sum, item) => sum + item.weight, 0);
+  let roll = Math.random() * total;
+  let pick = pool[pool.length - 1];
+  for (const item of pool) {
+    roll -= item.weight;
+    if (roll <= 0) {
+      pick = item;
+      break;
+    }
+  }
+
+  let alloc = null;
+  if (pick.option.type === 'split') {
+    alloc = findSplitAlloc(game, seat, control, 7);
+    if (!alloc) {
+      tossHand(game, seat);
+      sendAll();
+      scheduleBots();
+      return;
+    }
+  }
+
+  // The bot used to pause on a selection so the table could watch its trail.
+  // Move paths are private now, so it picks and plays in one step.
+  const result = playOption(game, seat, pick.cardIdx, pick.option.key, alloc);
+  if (!result.ok) setSelection(game, seat, null, null);
+  else animateEvents(result.events);
+  sendAll();
+  scheduleBots();
+}
+
+window.addEventListener('resize', () => {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+});
+
+boot();

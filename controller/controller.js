@@ -1,0 +1,613 @@
+// Phone controller: renders only this player's hand and sends intents.
+
+import { drawPreview } from './preview.js';
+
+const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
+const root = document.getElementById('root');
+
+const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
+const SUIT_SYMBOL = { S: '\u2660', H: '\u2665', D: '\u2666', C: '\u2663' };
+
+let airconsole = null;
+let pub = null;
+let you = null;
+let sel = { cardIdx: null, cardId: null, key: null };
+let alloc = [];
+let errorText = '';
+let errorTimer = null;
+let helloTimer = null;
+// The marble this phone is looking at, mirrored as a soft pulse on the big
+// screen. Only the marble's current slot is shared, never its destination.
+let focusMarble = null;
+// A Jack offers two different plays, so the phone walks the player through one
+// of them before anything is sent to the screen.
+let jackMode = null; // 'move' | 'swap' | null
+let swapMine = null;
+
+// ------------------------------------------------------------------ messaging
+
+function send(data) {
+  if (!airconsole) return;
+  airconsole.message(0, data);
+}
+
+function sendSelect() {
+  send({ t: 'select', cardIdx: sel.cardIdx, key: sel.key });
+}
+
+function sendAlloc() {
+  send({ t: 'alloc', alloc });
+}
+
+function sendFocus(marble) {
+  const id = marble || null;
+  if (focusMarble === id) return;
+  focusMarble = id;
+  send({ t: 'focus', marble: id });
+}
+
+// The marble behind the current selection, so the screen can pulse it in place.
+function marbleOfSelection() {
+  if (!you || sel.cardIdx === null) return null;
+  const entry = (you.cards || [])[sel.cardIdx];
+  if (!entry) return null;
+  if (sel.key && sel.key !== 'split') {
+    const option = entry.options.find((o) => o.key === sel.key);
+    if (option && option.marble) return option.marble;
+  }
+  return null;
+}
+
+function sayHi() {
+  send({ t: 'hello' });
+}
+
+async function connect() {
+  if (!window.AirConsole) {
+    const ok = await new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = SDK_URL;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+    });
+    if (!ok) {
+      root.innerHTML =
+        '<div class="loading">The AirConsole SDK could not be loaded.<br>Open this page from inside the AirConsole simulator.</div>';
+      return;
+    }
+  }
+  airconsole = new window.AirConsole();
+  airconsole.onMessage = (from, data) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.t === 'state') {
+      pub = data.pub;
+      you = data.you;
+      if (helloTimer) {
+        clearInterval(helloTimer);
+        helloTimer = null;
+      }
+      reconcile();
+      render();
+    } else if (data.t === 'error') {
+      showError(data.msg);
+    }
+  };
+  airconsole.onConnect = sayHi;
+  airconsole.onReady = sayHi;
+  sayHi();
+  helloTimer = setInterval(sayHi, 1500);
+  setTimeout(() => {
+    if (helloTimer) {
+      clearInterval(helloTimer);
+      helloTimer = null;
+    }
+  }, 15000);
+  render();
+}
+
+// Keep the local selection valid across state pushes.
+function reconcile() {
+  if (!you) return;
+  const cards = you.cards || [];
+  if (!you.isTurn) {
+    focusMarble = null;
+  }
+  if (sel.cardIdx === null) {
+    alloc = [];
+    sendFocus(null);
+    return;
+  }
+  const card = cards[sel.cardIdx];
+  if (!card || card.card.id !== sel.cardId) {
+    sel = { cardIdx: null, cardId: null, key: null };
+    alloc = [];
+    jackMode = null;
+    swapMine = null;
+    sendFocus(null);
+    return;
+  }
+  if (sel.key && sel.key !== 'split' && !card.options.some((o) => o.key === sel.key)) {
+    sel.key = null;
+  }
+  if (sel.key === 'split' && you.split && you.split.remaining === 0) {
+    alloc = you.split.alloc.slice();
+  }
+}
+
+function showError(message) {
+  errorText = message || 'Invalid move';
+  render();
+  if (errorTimer) clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    errorText = '';
+    render();
+  }, 2200);
+}
+
+// ------------------------------------------------------------------ render
+
+function colorOf(seat) {
+  return COLORS[(seat || 0) % COLORS.length];
+}
+
+// The move trail is private: the big screen shows nothing until the card is
+// played, so the preview of where a marble would land lives on this phone.
+function previewTarget() {
+  if (!you || !you.cards) return null;
+  const entry = sel.cardIdx !== null ? you.cards[sel.cardIdx] : null;
+  if (!entry) return null;
+  const selected = entry.options.find((o) => o.key === sel.key) || null;
+  const paths =
+    jackMode === 'swap' ? [] : entry.options.filter((o) => o.path && o.path.length);
+  const swap = Boolean(selected && selected.type === 'swap');
+  if (!paths.length && !swap) return null;
+  return { selected, paths };
+}
+
+function previewHtml() {
+  if (!pub || !you || !you.isTurn || pub.phase === 'over') return '';
+  if (!previewTarget()) return '';
+  return (
+    '<div class="preview"><div class="preview-tag">Private path &middot; only you can see this</div>' +
+    '<canvas id="preview"></canvas></div>'
+  );
+}
+
+function paintPreview() {
+  const canvas = document.getElementById('preview');
+  if (!canvas || !pub || !you) return;
+  const target = previewTarget();
+  if (!target) return;
+  const seat = you.controlSeat === null || you.controlSeat === undefined ? you.seat : you.controlSeat;
+  drawPreview(canvas, {
+    count: pub.count,
+    marbles: pub.marbles,
+    seat,
+    color: colorOf(seat),
+    chosen: target.selected,
+    options: target.paths,
+  });
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function topbar(badge, isTurn) {
+  if (!you) return '';
+  const partner =
+    you.controlSeat !== null && you.controlSeat !== you.seat
+      ? `<div class="sub">Playing ${escapeHtml(you.controlName || '')}'s marbles</div>`
+      : `<div class="sub">Team ${you.team + 1}${you.mercy ? ' &middot; mercy get-out' : ''}</div>`;
+  return (
+    `<div class="topbar">` +
+    `<span class="chip" style="width:12px;height:12px;border-radius:50%;background:${colorOf(you.seat)}"></span>` +
+    `<div><div class="me">${escapeHtml(you.name)}</div>${partner}</div>` +
+    `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
+    `</div>`
+  );
+}
+
+function scoreboard() {
+  if (!pub) return '';
+  const rows = pub.players
+    .map((player) => {
+      const pips = Array.from({ length: 4 }, (_, i) => `<span class="pip ${i < player.home ? 'on' : ''}"></span>`).join('');
+      const extra = player.finished ? ' \u2713' : player.assist !== null ? ' \u2192' : '';
+      return (
+        `<div class="team-row ${pub.turnSeat === player.seat ? 'turn' : ''}">` +
+        `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
+        `<span class="name">${escapeHtml(player.name)}${extra}</span>` +
+        `<span class="pips">${pips}</span></div>`
+      );
+    })
+    .join('');
+  return `<div class="section-title">Table</div><div class="teams">${rows}</div>`;
+}
+
+function cardHtml(card, idx) {
+  const entry = you.cards[idx];
+  const live = entry.options.length > 0;
+  const selected = sel.cardIdx === idx;
+  const isJoker = card.rank === 'JOKER';
+  const red = card.suit === 'H' || card.suit === 'D';
+  const rankText = isJoker ? 'JOKER' : card.rank;
+  const suitText = isJoker ? '\u2605' : SUIT_SYMBOL[card.suit] || '';
+  return (
+    `<div class="card ${red ? 'red' : ''} ${isJoker ? 'joker' : ''} ${live ? '' : 'dead'} ${selected ? 'selected' : ''}" ` +
+    `data-act="card" data-idx="${idx}">` +
+    `<span class="rank">${escapeHtml(rankText)}</span>` +
+    `<span class="suit">${suitText}</span>` +
+    `</div>`
+  );
+}
+
+function optionRow(o) {
+  return (
+    `<div class="opt ${sel.key === o.key ? 'selected' : ''}" data-act="opt" data-key="${o.key}">` +
+    `<span class="key">${escapeHtml(o.short || 'move')}</span><span class="label">${escapeHtml(o.label)}</span></div>`
+  );
+}
+
+function optionsHtml(cardEntry) {
+  if (!cardEntry || cardEntry.options.length === 0) return '';
+  const selectedOption = cardEntry.options.find((o) => o.key === sel.key);
+
+  if (selectedOption && selectedOption.type === 'split') {
+    return splitHtml();
+  }
+
+  if (cardEntry.card && cardEntry.card.rank === 'J') {
+    return jackHtml(cardEntry);
+  }
+
+  return (
+    `<div class="section-title">Pick a move</div><div class="options">` +
+    cardEntry.options.map(optionRow).join('') +
+    `</div>`
+  );
+}
+
+function marbleShort(id) {
+  const match = /^s(\d+)m(\d+)$/.exec(id || '');
+  return match ? `M${Number(match[2]) + 1}` : 'M?';
+}
+
+function nameOfSeat(seat) {
+  const player = pub && pub.players ? pub.players[seat] : null;
+  return player ? player.name : `Player ${seat + 1}`;
+}
+
+// A jack is either 11 forward or one swap, so the phone asks which game the
+// player is playing before listing anything. Only legal swap options are ever
+// listed, which keeps base and home-row marbles out of reach on both sides.
+function jackHtml(cardEntry) {
+  const steps = cardEntry.options.filter((o) => o.type === 'step');
+  const swaps = cardEntry.options.filter((o) => o.type === 'swap');
+  const mine = [...new Set(swaps.map((o) => o.marble))];
+  const actor = you.controlSeat === null || you.controlSeat === undefined ? you.seat : you.controlSeat;
+
+  const modes =
+    `<div class="jack-modes">` +
+    `<button class="jack-btn ${jackMode === 'move' ? 'on' : ''}" data-act="jack-move" ${steps.length ? '' : 'disabled'}>Move 11 Spaces Forward</button>` +
+    `<button class="jack-btn ${jackMode === 'swap' ? 'on' : ''}" data-act="jack-swap" ${swaps.length ? '' : 'disabled'}>Swap Marbles</button>` +
+    `</div>`;
+
+  if (jackMode === 'move') {
+    return (
+      modes +
+      `<div class="section-title">Pick a move</div><div class="options">${steps.map(optionRow).join('')}</div>`
+    );
+  }
+
+  if (jackMode !== 'swap') return modes;
+
+  const picks = [0, 1, 2, 3]
+    .map((idx) => {
+      const id = `s${actor}m${idx}`;
+      const valid = mine.includes(id);
+      return (
+        `<button class="swap-pick ${swapMine === id ? 'on' : ''}" data-act="swap-mine" data-id="${id}" ${valid ? '' : 'disabled'}>` +
+        `<span class="radio"></span><span class="who">Marble ${idx + 1}</span>` +
+        (valid ? '' : `<span class="why">not on track</span>`) +
+        `</button>`
+      );
+    })
+    .join('');
+
+  let targets = '';
+  if (swapMine) {
+    const rows = swaps
+      .filter((o) => o.marble === swapMine)
+      .sort((a, b) => a.targetSeat - b.targetSeat || String(a.target).localeCompare(String(b.target)))
+      .map(
+        (o) =>
+          `<button class="swap-target ${sel.key === o.key ? 'on' : ''}" data-act="swap-target" data-key="${o.key}">` +
+          `<span class="chip" style="background:${colorOf(o.targetSeat)}"></span>` +
+          `<span class="label">${escapeHtml(nameOfSeat(o.targetSeat))}'s ${marbleShort(o.target)}</span>` +
+          `</button>`
+      )
+      .join('');
+    targets = `<div class="section-title">Step 2 &middot; Select target marble</div><div class="options">${rows}</div>`;
+  }
+
+  return (
+    modes +
+    `<div class="section-title">Step 1 &middot; Select your marble</div><div class="options">${picks}</div>` +
+    targets
+  );
+}
+
+function splitHtml() {
+  const split = you.split || { alloc: [], remaining: 7, canAdd: {}, valid: true };
+  const actor = you.controlSeat === null ? you.seat : you.controlSeat;
+  const rows = [0, 1, 2, 3]
+    .map((idx) => {
+      const id = `s${actor}m${idx}`;
+      const used = alloc.filter((x) => x === id).length;
+      const canAdd = Boolean(split.canAdd && split.canAdd[id]) && split.remaining > 0;
+      return (
+        `<div class="split-row"><span class="who">Marble ${idx + 1}</span>` +
+        `<div class="stepper">` +
+        `<button data-act="split-minus" data-id="${id}" ${used ? '' : 'disabled'}>&minus;</button>` +
+        `<span class="value">${used}</span>` +
+        `<button data-act="split-plus" data-id="${id}" ${canAdd ? '' : 'disabled'}>+</button>` +
+        `</div></div>`
+      );
+    })
+    .join('');
+  const left = split.remaining;
+  const ready = left === 0 && split.complete;
+  const title = ready
+    ? 'Split 7 steps &middot; all 7 placed'
+    : left === 0
+      ? 'Split 7 steps &middot; not a legal split'
+      : `Split 7 steps &middot; ${left} left`;
+  return (
+    `<div class="section-title ${ready ? 'ready' : left === 0 ? 'warn' : ''}">${title}</div>` +
+    `<div class="options">${rows}</div>`
+  );
+}
+
+function renderTurn() {
+  const cards = you.cards || [];
+  const cardEntry = sel.cardIdx !== null ? cards[sel.cardIdx] : null;
+  const canConfirm =
+    cardEntry &&
+    (sel.key === 'split' ? Boolean(you.split && you.split.complete) : Boolean(sel.key));
+
+  const hand = (you.hand || []).map((card, idx) => cardHtml(card, idx)).join('');
+
+  root.innerHTML =
+    topbar(`Hand ${pub.handNumber}`, true) +
+    (you.needAssistChoice ? assistHtml() : '') +
+    (you.canToss
+      ? `<div class="waiting">No legal move with these cards.<br><b>You must throw in your hand.</b></div>` +
+        `<button class="toss" data-act="toss">Throw in Hand<small>discard all ${you.hand.length} cards and skip the rest of this hand</small></button>`
+      : `<div class="section-title">Your hand</div>` +
+        `<div class="hand ${sel.cardIdx !== null ? 'has-selection' : ''}" style="--focus:${colorOf(you.seat)}">${hand}</div>` +
+        previewHtml() +
+        optionsHtml(cardEntry) +
+        `<button class="primary" data-act="confirm" ${canConfirm ? '' : 'disabled'}>Confirm</button>`) +
+    scoreboard() +
+    (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
+  paintPreview();
+}
+
+function assistHtml() {
+  const buttons = (you.teammates || [])
+    .map((mate) => `<button class="chip-btn" data-act="assist" data-seat="${mate.seat}">${escapeHtml(mate.name)}</button>`)
+    .join('');
+  return (
+    `<div class="waiting">All four of your marbles are home.<br><b>Choose a teammate to assist.</b></div>` +
+    `<div class="chips">${buttons}</div>`
+  );
+}
+
+function renderWaiting() {
+  const turnPlayer = pub.players[pub.turnSeat];
+  const badge = you.finished ? 'Home' : `${pub.handSize} cards`;
+  const handCount = (you.hand || []).length;
+  root.innerHTML =
+    topbar(badge, false) +
+    `<div class="waiting"><b>${escapeHtml(turnPlayer ? turnPlayer.name : 'Someone')}</b> is playing&hellip;` +
+    `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}</div>` +
+    scoreboard() +
+    (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
+}
+
+function renderLobby() {
+  root.innerHTML =
+    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">Waiting for the game to start</div></div>` +
+    `<div class="badge">Lobby</div></div>` +
+    `<div class="waiting">Connected. The screen starts the game with 4 or 6 controllers.</div>`;
+}
+
+function renderOver() {
+  const team = pub.winnerTeam;
+  const won = you && team !== null && you.team === team;
+  root.innerHTML =
+    `<div class="win"><h2>${won ? 'VICTORY' : 'GAME OVER'}</h2>` +
+    `<p>Team ${team === null ? '?' : team + 1} brought every marble home.</p></div>` +
+    scoreboard();
+}
+
+function render() {
+  if (!pub || !you) {
+    if (!root.querySelector('.loading')) {
+      root.innerHTML = '<div class="loading">Connecting to the screen&hellip;</div>';
+    }
+    return;
+  }
+  if (pub.phase === 'over') {
+    renderOver();
+    return;
+  }
+  if (you.needAssistChoice) {
+    root.innerHTML = topbar('Home', false) + assistHtml() + scoreboard();
+    return;
+  }
+  if (pub.handNumber === 0) {
+    renderLobby();
+    return;
+  }
+  if (!you.isTurn) {
+    renderWaiting();
+    return;
+  }
+  renderTurn();
+}
+
+// ------------------------------------------------------------------ input
+
+root.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-act]');
+  if (!target || !you) return;
+  const act = target.getAttribute('data-act');
+
+  if (act === 'card') {
+    const idx = Number(target.getAttribute('data-idx'));
+    const entry = (you.cards || [])[idx];
+    if (!entry || entry.options.length === 0) return;
+    if (sel.cardIdx === idx) {
+      sel = { cardIdx: null, cardId: null, key: null };
+      alloc = [];
+      jackMode = null;
+      swapMine = null;
+      sendSelect();
+      sendAlloc();
+      sendFocus(null);
+      render();
+      return;
+    }
+    sel = { cardIdx: idx, cardId: entry.card.id, key: null };
+    alloc = [];
+    jackMode = null;
+    swapMine = null;
+    if (entry.options.length === 1) sel.key = entry.options[0].key;
+    if (sel.key === 'split') {
+      alloc = [];
+      sendAlloc();
+    }
+    sendSelect();
+    sendFocus(marbleOfSelection());
+    render();
+    return;
+  }
+
+  if (act === 'opt') {
+    sel.key = target.getAttribute('data-key');
+    sendSelect();
+    sendFocus(marbleOfSelection());
+    render();
+    return;
+  }
+
+  if (act === 'jack-move') {
+    jackMode = 'move';
+    sel.key = null;
+    sendSelect();
+    render();
+    return;
+  }
+
+  if (act === 'jack-swap') {
+    jackMode = 'swap';
+    swapMine = null;
+    sel.key = null;
+    sendSelect();
+    render();
+    return;
+  }
+
+  if (act === 'swap-mine') {
+    const id = target.getAttribute('data-id');
+    const entry = (you.cards || [])[sel.cardIdx];
+    const valid = entry && entry.options.some((o) => o.type === 'swap' && o.marble === id);
+    if (!valid) return;
+    swapMine = id;
+    sel.key = null;
+    sendSelect();
+    sendFocus(id);
+    render();
+    return;
+  }
+
+  if (act === 'swap-target') {
+    const key = target.getAttribute('data-key');
+    const entry = (you.cards || [])[sel.cardIdx];
+    const option = entry && entry.options.find((o) => o.type === 'swap' && o.key === key && o.marble === swapMine);
+    if (!option) return;
+    sel.key = option.key;
+    sendSelect();
+    render();
+    return;
+  }
+
+  if (act === 'split-plus') {
+    const id = target.getAttribute('data-id');
+    sendFocus(id);
+    if (alloc.length >= 7) return;
+    alloc = alloc.concat(id);
+    sendAlloc();
+    render();
+    return;
+  }
+
+  if (act === 'split-minus') {
+    const id = target.getAttribute('data-id');
+    sendFocus(id);
+    let index = -1;
+    for (let i = alloc.length - 1; i >= 0; i -= 1) {
+      if (alloc[i] === id) {
+        index = i;
+        break;
+      }
+    }
+    if (index >= 0) {
+      alloc = alloc.slice(0, index).concat(alloc.slice(index + 1));
+      sendAlloc();
+      render();
+    }
+    return;
+  }
+
+  if (act === 'confirm') {
+    if (sel.cardIdx === null || !sel.key) return;
+    send({
+      t: 'play',
+      cardIdx: sel.cardIdx,
+      key: sel.key,
+      alloc: sel.key === 'split' ? alloc : undefined,
+    });
+    sel = { cardIdx: null, cardId: null, key: null };
+    alloc = [];
+    jackMode = null;
+    swapMine = null;
+    sendFocus(null);
+    render();
+    return;
+  }
+
+  if (act === 'toss') {
+    send({ t: 'toss' });
+    sel = { cardIdx: null, cardId: null, key: null };
+    alloc = [];
+    jackMode = null;
+    swapMine = null;
+    sendFocus(null);
+    render();
+    return;
+  }
+
+  if (act === 'assist') {
+    send({ t: 'assist', target: Number(target.getAttribute('data-seat')) });
+  }
+});
+
+window.addEventListener('resize', () => {
+  paintPreview();
+});
+
+connect();

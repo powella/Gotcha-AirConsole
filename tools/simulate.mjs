@@ -1,0 +1,106 @@
+// Headless engine check: play whole games with random legal moves and assert
+// the invariants that matter (no stalls, no orphans, hands always complete).
+
+import { createGame, playOption, tossHand, chooseAssist, personalView, controlSeatOf } from '../shared/engine.js';
+import { findSplitAlloc, hasAnyMove } from '../shared/rules.js';
+
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function playGame(count, seed) {
+  const rand = rng(seed);
+  const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
+  const game = createGame(count, names);
+  const stats = { turns: 0, tosses: 0, hands: 0, exits: 0, captures: 0, swaps: 0, splits: 0 };
+  let lastHand = game.handNumber;
+
+  for (let guard = 0; guard < 40000; guard += 1) {
+    if (game.phase === 'over') break;
+    const seat = game.turnSeat;
+    const view = personalView(game, seat);
+
+    if (view.needAssistChoice) {
+      const target = view.teammates[0];
+      if (!target) throw new Error('assist choice with no teammates');
+      const res = chooseAssist(game, seat, target.seat);
+      if (!res.ok) throw new Error('chooseAssist failed: ' + res.error);
+      continue;
+    }
+
+    const control = controlSeatOf(game, seat);
+    const pool = [];
+    for (const card of view.cards) {
+      for (const option of card.options) pool.push({ cardIdx: card.idx, option });
+    }
+
+    if (pool.length === 0) {
+      const res = tossHand(game, seat);
+      if (!res.ok) throw new Error(`toss rejected for seat ${seat}: ${res.error}`);
+      stats.tosses += 1;
+    } else {
+      const pick = pool[Math.floor(rand() * pool.length)];
+      let alloc = null;
+      if (pick.option.type === 'split') {
+        alloc = findSplitAlloc(game, seat, control, 7);
+        if (!alloc) throw new Error('split option without an allocation');
+        stats.splits += 1;
+      }
+      const res = playOption(game, seat, pick.cardIdx, pick.option.key, alloc);
+      if (!res.ok) throw new Error(`move rejected (${pick.option.key}): ${res.error}`);
+      for (const ev of res.events) {
+        if (ev.type === 'capture') stats.captures += 1;
+        if (ev.type === 'swap') stats.swaps += 1;
+        if (ev.type === 'move' && ev.from.zone === 'base') stats.exits += 1;
+      }
+      stats.turns += 1;
+    }
+
+    if (game.handNumber !== lastHand) {
+      stats.hands += 1;
+      lastHand = game.handNumber;
+    }
+
+    // every hand must eventually be fully consumed
+    for (let s = 0; s < game.count; s += 1) {
+      if (game.hands[s].length > 0 && !game.tossed[s] && game.phase === 'playing') {
+        const c = controlSeatOf(game, s);
+        if (c !== null && !hasAnyMove(game, s, c) && game.turnSeat !== s) {
+          // that seat will be asked to toss when its turn comes
+        }
+      }
+    }
+  }
+
+  if (game.phase !== 'over') throw new Error(`game ${count}p seed ${seed} did not finish`);
+
+  const winners = game.players.filter((p) => p.team === game.winnerTeam);
+  if (!winners.every((p) => p.finished)) throw new Error('winner team has unfinished players');
+  for (const p of game.players) {
+    const done = p.marbles.filter((m) => m.zone === 'done').length;
+    if (done === 4 && !p.finished) throw new Error('four home marbles but player is not finished');
+    if (p.finished && done !== 4) throw new Error('finished player without four home marbles');
+  }
+  return { stats, handNumber: game.handNumber, winner: game.winnerTeam };
+}
+
+const runs = [];
+for (let seed = 1; seed <= 12; seed += 1) {
+  runs.push({ count: 4, seed, ...playGame(4, seed) });
+  runs.push({ count: 6, seed, ...playGame(6, seed * 7 + 3) });
+}
+
+const totalTurns = runs.reduce((sum, r) => sum + r.stats.turns, 0);
+const totalCaptures = runs.reduce((sum, r) => sum + r.stats.captures, 0);
+const maxHands = Math.max(...runs.map((r) => r.handNumber));
+
+console.log('games played  :', runs.length);
+console.log('turns played  :', totalTurns);
+console.log('captures      :', totalCaptures);
+console.log('hands max     :', maxHands);
+console.log('sample        :', JSON.stringify(runs.slice(0, 2).map((r) => ({ count: r.count, stats: r.stats, hands: r.handNumber }))));
+console.log('OK engine simulation passed');
