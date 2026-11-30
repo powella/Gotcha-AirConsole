@@ -35,7 +35,9 @@ let toastTimer = null;
 
 function send(data) {
   if (!airconsole) return;
-  airconsole.message(0, data);
+  // The platform's own constant for the big screen; 0 only if an old SDK is
+  // missing it.
+  airconsole.message(window.AirConsole ? window.AirConsole.SCREEN : 0, data);
 }
 
 function sendSelect() {
@@ -276,6 +278,7 @@ function topbar(badge, isTurn) {
     `<span class="chip" style="width:12px;height:12px;border-radius:50%;background:${colorOf(you.seat)}"></span>` +
     `<div><div class="me">${escapeHtml(you.name)}</div>${partner}</div>` +
     `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
+    `<button class="help-btn" data-act="help" aria-label="How to play">?</button>` +
     `</div>`
   );
 }
@@ -535,11 +538,119 @@ function flashToast(text) {
   toastTimer = setTimeout(() => el.classList.remove('on'), 2400);
 }
 
+// ---------------------------------------------------------------- help sheet
+
+// The rulebook is one tap from every screen and lives outside #root, so state
+// pushes keep redrawing the hand underneath without resetting a scroll or
+// closing the sheet mid-sentence.
+let helpEl = null;
+
+function helpHtml() {
+  return (
+    `<div class="help-sheet" role="dialog" aria-modal="true" aria-labelledby="help-title">` +
+    `<div class="help-head">` +
+    `<div class="help-title" id="help-title">How to play</div>` +
+    `<button class="help-x" data-help-close aria-label="Close rules">&times;</button>` +
+    `</div>` +
+    `<div class="help-body">` +
+    `<p class="help-goal">Partners sit opposite. Play one card a turn, knock rivals back to base, ` +
+    `and be the first team with all eight marbles Home.</p>` +
+    `<h3>Every turn</h3>` +
+    `<ul>` +
+    `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
+    `<li>45 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
+    `<li>When every phone has played or thrown in, a fresh hand is dealt.</li>` +
+    `</ul>` +
+    `<h3>The cards</h3>` +
+    `<div class="help-cards">` +
+    helpCard('A &middot; Joker', 'Get a marble out of base, or move 1.') +
+    helpCard('K', 'Get a marble out; with nothing left in base, move 13.') +
+    helpCard('Q', 'Move 12.') +
+    helpCard('J', 'Move 11, or swap marbles.') +
+    helpCard('7', 'Seven steps: all on one marble, or split between several.') +
+    helpCard('4', 'Move one of your track marbles back 4.') +
+    helpCard('Numbers', '2, 3, 5, 6, 8, 9, 10 move that many holes forward.') +
+    `</div>` +
+    `<h3>Splits &amp; swaps</h3>` +
+    `<ul>` +
+    `<li>A <b>7</b> is seven steps total: all on one marble or shared between several. Every step ` +
+    `must be legal, and all seven must be used or the card cannot be played.</li>` +
+    `<li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble. ` +
+    `Base and home-row marbles are safe.</li>` +
+    `<li>A <b>4</b> only goes backwards, and home-row marbles are immune.</li>` +
+    `<li>You can never land on, or jump over, one of your own marbles.</li>` +
+    `</ul>` +
+    `<h3>Gotchas &amp; the home row</h3>` +
+    `<ul>` +
+    `<li>Land exactly on a rival and it goes back to base &mdash; that is a <b>Gotcha</b>. Passing over does nothing.</li>` +
+    `<li>Coming out of base knocks a rival off your start spot.</li>` +
+    `<li>A full lap leads into your private four-hole home row; the last hole is the gate.</li>` +
+    `<li>Counts must be exact, and a marble at the gate is Home for good.</li>` +
+    `</ul>` +
+    `<h3>Toss &amp; mercy</h3>` +
+    `<ul>` +
+    `<li>No card can move anything? <b>Throw in the whole hand</b> and sit out the rest of that hand.</li>` +
+    `<li>Throw in a hand with all four marbles still in base and it counts as a stuck hand.</li>` +
+    `<li>Three stuck hands earn a <b>mercy Get-Out</b>: the next hand can use any card as a Get-Out, ` +
+    `unless it already holds an A, K or Joker.</li>` +
+    `</ul>` +
+    `<h3>Assists</h3>` +
+    `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
+    `the match. The game ends when both of you are home.</p>` +
+    `<p class="help-note">The turn clock keeps running while this sheet is open.</p>` +
+    `<button class="help-done" data-help-close>Back to the game</button>` +
+    `</div>` +
+    `</div>`
+  );
+}
+
+function helpCard(rank, text) {
+  return `<div class="help-card"><span class="r">${rank}</span><span class="d">${text}</span></div>`;
+}
+
+function helpSheet() {
+  if (helpEl) return helpEl;
+  helpEl = document.createElement('div');
+  helpEl.className = 'help';
+  helpEl.hidden = true;
+  helpEl.innerHTML = helpHtml();
+  helpEl.addEventListener('click', (event) => {
+    if (event.target === helpEl || event.target.closest('[data-help-close]')) setHelp(false);
+  });
+  document.body.appendChild(helpEl);
+  return helpEl;
+}
+
+function setHelp(open) {
+  helpSheet().hidden = !open;
+}
+
 function renderNotice() {
   root.innerHTML =
     `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">Waiting for a seat</div></div>` +
     `<div class="badge">Wait</div></div>` +
     `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>`;
+}
+
+// The screen keeps the series score across rematches; this phone says where the
+// player's own team stands in it, in their own words.
+function seriesLine() {
+  const s = you && you.series;
+  if (!s || !s.games) return '';
+  const score = `${s.wins}\u2013${s.losses}`;
+  const up = s.wins > s.losses;
+  if (s.complete) {
+    return (
+      `<div class="series-line ${up ? 'up' : ''}">` +
+      `Series ${up ? 'won' : 'lost'} ${score} \u00b7 a fresh series starts in the lobby</div>`
+    );
+  }
+  const standing = up
+    ? `You're up ${score}`
+    : s.wins < s.losses
+      ? `You're down ${score}`
+      : `Level at ${score}`;
+  return `<div class="series-line ${up ? 'up' : ''}">${standing} in the series \u00b7 first to ${s.target}</div>`;
 }
 
 function masterName() {
@@ -579,7 +690,9 @@ function renderLobby() {
     `<div class="lobby-board"><b>${board}-player board</b>` +
     `<span>${humans.length} phone${humans.length === 1 ? '' : 's'}` +
     (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
-    ` &middot; ${lobby.mode === 'six' ? 'forced six' : 'auto-detect'}</span></div>` +
+    ` &middot; ${lobby.mode === 'six' ? 'forced six' : 'auto-detect'}</span>` +
+    seriesLine() +
+    `</div>` +
     setup +
     `<div class="section-title">Players &middot; ${readyCount}/${humans.length} ready</div>` +
     `<div class="lobby-list">${rows}</div>` +
@@ -628,6 +741,7 @@ function renderOver() {
     `<h2>${won ? 'YOUR TEAM WINS!' : `TEAM ${team === null ? '?' : team + 1} WINS`}</h2>` +
     `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +
     ` &middot; Team ${you.team + 1}</div>` +
+    seriesLine() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
     `<button class="rematch-btn ${rematch.voted ? 'on' : ''}" data-act="rematch">` +
     `${rematch.voted ? 'REMATCH VOTED \u2713' : 'VOTE FOR REMATCH'}</button>` +
@@ -673,8 +787,17 @@ function render() {
 
 root.addEventListener('click', (event) => {
   const target = event.target.closest('[data-act]');
-  if (!target || !you) return;
+  if (!target) return;
   const act = target.getAttribute('data-act');
+
+  // The rulebook is available whenever there is a topbar, and it must still
+  // close if a notice arrives and clears the player state underneath it.
+  if (act === 'help') {
+    setHelp(true);
+    return;
+  }
+
+  if (!you) return;
 
   if (act === 'mode' && lobby) {
     lobby.mode = target.getAttribute('data-mode') === 'six' ? 'six' : 'auto';
@@ -844,6 +967,10 @@ root.addEventListener('click', (event) => {
 
 window.addEventListener('resize', () => {
   paintPreview();
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') setHelp(false);
 });
 
 connect();

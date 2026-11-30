@@ -19,7 +19,7 @@ import {
   planExit,
   findSplitAlloc,
 } from '../shared/rules.js';
-import { HOME_HOLES } from '../shared/config.js';
+import { HOME_HOLES, teamOf } from '../shared/config.js';
 import { restorableSeat } from '../shared/seats.js';
 
 const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
@@ -34,6 +34,9 @@ const FINISHED_FILL = 0.62;
 const FINISHED_EDGE = 0.88;
 const FINISHED_MARBLE = 0.35;
 const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
+// The SDK hands back a 64 px avatar unless it is asked for more, and the victory
+// card draws the face at 146 CSS px — nearly 300 device pixels on a 2x TV.
+const PROFILE_PICTURE_PX = 256;
 const TAU = Math.PI * 2;
 
 const canvas = document.getElementById('board');
@@ -42,6 +45,7 @@ const panelStatus = document.getElementById('status');
 const panelPlayers = document.getElementById('players');
 const panelLog = document.getElementById('log');
 const panelActions = document.getElementById('actions');
+const muteBtn = document.getElementById('mute');
 const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayText = document.getElementById('overlay-text');
@@ -53,8 +57,33 @@ const victoryWinners = document.getElementById('victory-winners');
 const victoryStats = document.getElementById('victory-stats');
 const victoryActions = document.getElementById('victory-actions');
 const victoryVotes = document.getElementById('victory-votes');
+const victorySeries = document.getElementById('victory-series');
+const seriesEl = document.getElementById('series');
 const confettiCanvas = document.getElementById('confetti');
 const confettiCtx = confettiCanvas.getContext('2d');
+const rulesBrief = document.getElementById('rules-brief');
+const rulesFull = document.getElementById('rules-full');
+const rulesOpen = document.getElementById('rules-open');
+const rulesClose = document.getElementById('rules-close');
+
+// The lobby carries a short rules card; the expanded sheet is one button away.
+// Both stay out of the way once a match is on the board.
+function setRulesBrief(visible) {
+  rulesBrief.hidden = !visible;
+}
+
+function openRules(open) {
+  rulesFull.hidden = !open;
+}
+
+rulesOpen.addEventListener('click', () => openRules(true));
+rulesClose.addEventListener('click', () => openRules(false));
+rulesFull.addEventListener('click', (event) => {
+  if (event.target === rulesFull) openRules(false);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !rulesFull.hidden) openRules(false);
+});
 
 const params = new URLSearchParams(location.search);
 const hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
@@ -96,7 +125,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-11-29 victory';
+const BUILD = '2026-11-29 platform';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -107,6 +136,11 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 let botTimer = null;
 // Phones that asked for another match. Cleared whenever the table resets.
 let rematchVotes = new Set();
+// A rematch resets the board but not the score: the table plays a short series,
+// first to SERIES_TARGET games, and the tally stays on screen between games.
+const SERIES_TARGET = 3;
+let series = { wins: [0, 0], games: 0, complete: false };
+let seriesRecorded = false;
 // Confetti streams behind the winners' cards on the victory screen.
 let confetti = [];
 let confettiFrameId = 0;
@@ -152,11 +186,11 @@ function ensureAudio() {
   return audio;
 }
 
-// Until the TV page has had a gesture, cues are skipped silently instead of
-// queuing oscillators the browser refuses to start.
+// Until the TV page has had a gesture there is no context at all: cues are
+// dropped instead of queuing oscillators the browser refuses to start, and only
+// unlockAudio() (the first real gesture) builds one.
 function audioCtx() {
-  const ac = ensureAudio();
-  return ac && ac.state === 'running' ? ac : null;
+  return audio && audio.state === 'running' ? audio : null;
 }
 
 function unlockAudio() {
@@ -167,7 +201,29 @@ function unlockAudio() {
 window.addEventListener('pointerdown', unlockAudio, { once: true });
 window.addEventListener('keydown', unlockAudio, { once: true });
 
+// The cues are always on unless the room asks for quiet. The flag is checked in
+// tone(), so muting covers every cue at the source rather than at each call site.
+let muted = false;
+
+// `resume` is passed only by the controls: startup must not build an AudioContext,
+// because a page that has merely loaded has had no gesture to start one with.
+function setMuted(next, resume = false) {
+  muted = next;
+  muteBtn.setAttribute('aria-pressed', String(muted));
+  muteBtn.setAttribute('aria-label', muted ? 'Sound off — unmute' : 'Sound on — mute');
+  muteBtn.title = muted ? 'Sound off (M) to unmute' : 'Sound on (M) to mute';
+  // Unmuting is itself a gesture, so it wakes a TV still waiting for one.
+  if (!muted && resume) unlockAudio();
+}
+
+muteBtn.addEventListener('click', () => setMuted(!muted, true));
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'm' || event.key === 'M') setMuted(!muted, true);
+});
+setMuted(false);
+
 function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {}) {
+  if (muted) return;
   const ac = audioCtx();
   if (!ac) return;
   const at = ac.currentTime + delay;
@@ -331,7 +387,11 @@ async function boot() {
   } else {
     const ok = await loadSdk();
     if (ok && window.AirConsole) {
-      airconsole = new window.AirConsole();
+      // Player silencing stays off on purpose: this table takes a phone into a
+      // bot seat mid-match, so the platform must not hold new devices back until
+      // the round ends. The round boundaries are still signalled below, which is
+      // what hands out player numbers.
+      airconsole = new window.AirConsole({ silence_inactive_players: false });
       airconsole.onConnect = handleConnect;
       airconsole.onDisconnect = handleDisconnect;
       airconsole.onMessage = handleMessage;
@@ -445,6 +505,8 @@ function handleDisconnect(deviceId) {
     const name = rec.name;
     repackSeats();
     logConn(`device ${deviceId} left the lobby (${name})`);
+    // The last phone leaving ends the table, and with it the series.
+    if (liveSeats().length === 0 && series.games) resetSeries();
     sendAll();
     return;
   }
@@ -605,7 +667,22 @@ function beginGame() {
   return true;
 }
 
+// The platform models a match as a round: setActivePlayers(n) opens one and
+// assigns player numbers to the connected phones, setActivePlayers(0) closes it
+// again. Without these calls the platform never learns a match was running, and
+// convertPlayerNumberToDeviceId() has nothing to answer with.
+let roundPlayers = 0;
+
+function signalRound(players) {
+  if (!airconsole || players === roundPlayers) return;
+  roundPlayers = players;
+  airconsole.setActivePlayers(players);
+}
+
 function startMatch(live, count) {
+  // A finished series is never extended: the next match opens a fresh one.
+  if (series.complete) resetSeries();
+  seriesRecorded = false;
   seats = live.map((rec, i) => ({ ...rec, seat: i, bot: Boolean(rec.bot), online: true }));
   for (let i = seats.length; i < count; i += 1) {
     seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
@@ -621,8 +698,10 @@ function startMatch(live, count) {
   boardCanvas = null;
   resetVisual();
   overlay.hidden = true;
+  openRules(false);
   hideVictory(false);
   rematchVotes = new Set();
+  signalRound(count);
   updatePanel();
   sendAll();
   scheduleBots();
@@ -637,6 +716,8 @@ function startDemo(count) {
 }
 
 function resetToLobby() {
+  // Leaving the board closes whatever round was open, even a half-played one.
+  signalRound(0);
   game = null;
   board = null;
   boardCanvas = null;
@@ -664,6 +745,76 @@ function resetToLobby() {
   sendAll();
 }
 
+// ------------------------------------------------------------------ series
+
+function resetSeries() {
+  series = { wins: [0, 0], games: 0, complete: false };
+  seriesRecorded = false;
+}
+
+// What this seat's team needs to know about the series: its own wins first, so
+// the phone never has to work out which side of the score it is on.
+function seriesFor(team) {
+  const mine = team === 1 ? 1 : 0;
+  return {
+    wins: series.wins[mine],
+    losses: series.wins[mine === 0 ? 1 : 0],
+    games: series.games,
+    target: SERIES_TARGET,
+    complete: series.complete,
+  };
+}
+
+// A finished game is counted once; a later state push must not score it again.
+function recordSeries() {
+  if (!game || game.phase !== 'over' || seriesRecorded) return;
+  seriesRecorded = true;
+  series.games += 1;
+  if (game.winnerTeam === null) return;
+  series.wins[game.winnerTeam] += 1;
+  if (series.wins[game.winnerTeam] >= SERIES_TARGET) series.complete = true;
+}
+
+function seriesSummary() {
+  if (!series.games) return '';
+  const [a, b] = series.wins;
+  if (series.complete) {
+    return a > b ? `Team 1 takes the series ${a}\u2013${b}` : `Team 2 takes the series ${b}\u2013${a}`;
+  }
+  if (a === b) return `Series level ${a}\u2013${b} \u00b7 first to ${SERIES_TARGET}`;
+  return `Team ${a > b ? 1 : 2} leads ${Math.max(a, b)}\u2013${Math.min(a, b)} \u00b7 first to ${SERIES_TARGET}`;
+}
+
+function renderSeries() {
+  seriesEl.hidden = series.games === 0;
+  // Mid-match the panel is already full, so the tally collapses to one line.
+  seriesEl.className = game ? 'series compact' : 'series';
+  if (series.games === 0) return;
+  const [a, b] = series.wins;
+  const lead = a === b ? -1 : a > b ? 0 : 1;
+  seriesEl.innerHTML =
+    `<div class="series-head"><span>Series</span><span>first to ${SERIES_TARGET}</span></div>` +
+    [0, 1]
+      .map((team) => {
+        const wins = series.wins[team];
+        const pips = Array.from(
+          { length: SERIES_TARGET },
+          (_, i) => `<span class="pip ${i < wins ? 'on' : ''}"></span>`
+        ).join('');
+        return (
+          `<div class="series-row ${lead === team ? 'lead' : ''}">` +
+          `<span class="team">Team ${team + 1}</span>` +
+          `<span class="pips">${pips}</span>` +
+          `<span class="score">${wins}</span></div>`
+        );
+      })
+      .join('') +
+    `<div class="series-note">${escapeHtml(
+      series.complete ? 'Series won \u2014 the next match starts a fresh one' : 'The score carries into the rematch'
+    )}</div>` +
+    `<div class="series-line"><span>Series</span>${escapeHtml(seriesSummary())}</div>`;
+}
+
 // ------------------------------------------------------------------ victory
 
 function winningSeats() {
@@ -685,7 +836,7 @@ function profilePicture(seat) {
   const rec = seats[seat];
   if (!airconsole || !rec || rec.deviceId === null || rec.deviceId === undefined) return null;
   try {
-    return airconsole.getProfilePicture(rec.deviceId) || null;
+    return airconsole.getProfilePicture(rec.deviceId, PROFILE_PICTURE_PX) || null;
   } catch {
     return null;
   }
@@ -760,6 +911,8 @@ function showVictory() {
       : `Every marble on Team ${team + 1} came home on hand ${game.handNumber}.`;
   victoryWinners.innerHTML = winners.map(winnerCard).join('');
   victoryStats.innerHTML = statRows();
+  victorySeries.hidden = series.games === 0;
+  victorySeries.textContent = seriesSummary();
   victoryActions.innerHTML = '';
   const back = document.createElement('button');
   back.className = 'gold';
@@ -906,6 +1059,7 @@ function sendLobbyTo(deviceId) {
       name: rec.name,
       isMaster: rec.seat === masterSeat(),
       ready: Boolean(rec.ready),
+      series: seriesFor(teamOf(rec.seat)),
     },
   });
 }
@@ -920,6 +1074,7 @@ function sendLobbyAll() {
 
 function sendAll() {
   settleBotAssists();
+  recordSeries();
   if (game && airconsole) {
     const pub = publicView(game);
     const over = game.phase === 'over';
@@ -935,6 +1090,7 @@ function sendAll() {
         voted: rematchVotes.has(rec.deviceId),
         master: over && rec.seat === masterSeat(),
       };
+      you.series = seriesFor(game.players[rec.seat].team);
       airconsole.message(rec.deviceId, { t: 'state', pub, you });
     }
   } else if (!game) {
@@ -942,8 +1098,10 @@ function sendAll() {
   }
   tableSounds();
   updatePanel();
-  if (game && game.phase === 'over') showVictory();
-  else if (victoryShown) hideVictory(false);
+  if (game && game.phase === 'over') {
+    signalRound(0);
+    showVictory();
+  } else if (victoryShown) hideVictory(false);
 }
 
 function flashError(deviceId, message) {
@@ -1971,7 +2129,9 @@ function frame(now) {
 // ------------------------------------------------------------------ panel
 
 function updatePanel() {
+  renderSeries();
   if (!game) {
+    setRulesBrief(true);
     const live = liveSeats();
     const size = lobbyBoardSize();
     const bots = Math.max(0, size - live.length);
@@ -2015,6 +2175,7 @@ function updatePanel() {
     return;
   }
 
+  setRulesBrief(false);
   const turn = game.players[game.turnSeat];
   const dealer = game.players[game.dealer];
   const finishedSeats = game.players.filter((p) => p.finished).map((p) => p.name);

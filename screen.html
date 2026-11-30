@@ -20,14 +20,128 @@
       </div>
       <aside id="panel">
         <div class="brand">
-          <span class="logo">GOTCHA</span>
-          <span class="tagline">Card marble board &middot; 4 or 6 players</span>
+          <div class="brand-text">
+            <span class="logo">GOTCHA</span>
+            <span class="tagline">Card marble board &middot; 4 or 6 players</span>
+          </div>
+          <button id="mute" class="mute" type="button" aria-pressed="false" aria-label="Sound on — mute">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="cone" d="M4 9h3.2L13 4.6v14.8L7.2 15H4z" />
+              <path class="wave" d="M16.4 8.6a4.8 4.8 0 0 1 0 6.8" />
+              <path class="wave" d="M19.1 6a8.6 8.6 0 0 1 0 12" />
+              <path class="slash" d="M16 9.6l5.6 5.6" />
+              <path class="slash" d="M21.6 9.6L16 15.2" />
+            </svg>
+          </button>
         </div>
         <div id="status" class="status"></div>
+        <div id="series" class="series" hidden></div>
         <div id="players" class="players"></div>
+        <div id="rules-brief" class="rules-brief" hidden>
+          <div class="rules-brief-title">How to play</div>
+          <ul>
+            <li>One card a turn: move a marble, and land on a rival to send it back to base.</li>
+            <li>A, K and Jokers get you out; J swaps, 7 splits seven steps, 4 backs up.</li>
+            <li>First team with all eight marbles home wins.</li>
+          </ul>
+          <button id="rules-open">Full rules &amp; controls</button>
+        </div>
         <div id="log" class="log"></div>
         <div id="actions" class="actions"></div>
       </aside>
+    </div>
+
+    <!-- The expanded rulebook, opened from the lobby card. It sits under the
+         victory layer so a finished match always wins the screen. -->
+    <div id="rules-full" hidden>
+      <div class="rules-sheet" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+        <header class="rules-head">
+          <div>
+            <div class="rules-kicker">Gotcha &middot; rules</div>
+            <h1 id="rules-title">How to play</h1>
+            <p class="rules-goal">
+              Partners sit opposite. Play one card a turn, knock rivals back to base, and be the
+              first team to bring all eight marbles Home.
+            </p>
+          </div>
+          <button id="rules-close" class="gold">Back to lobby</button>
+        </header>
+
+        <div class="rules-grid">
+          <section class="rules-block">
+            <h2>Every turn</h2>
+            <ul>
+              <li>Tap a card on your phone, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>
+              <li>A turn lasts 45 seconds: you get a buzz with 10 seconds left, and the table plays a
+                card for you if the clock runs out.</li>
+              <li>A hand ends when every phone has played or thrown in; then a fresh hand is dealt.</li>
+            </ul>
+          </section>
+
+          <section class="rules-block">
+            <h2>The cards</h2>
+            <dl class="rules-cards">
+              <div><dt>A &middot; Joker</dt><dd>Get a marble out of base onto your start spot, or move 1.</dd></div>
+              <div><dt>K</dt><dd>Get a marble out. With nothing left in base, move 13 instead.</dd></div>
+              <div><dt>Q</dt><dd>Move 12.</dd></div>
+              <div><dt>J</dt><dd>Move 11, or swap marbles (below).</dd></div>
+              <div><dt>7</dt><dd>Seven steps: all on one marble, or split between several.</dd></div>
+              <div><dt>4</dt><dd>Move one of your track marbles back 4.</dd></div>
+              <div><dt>2 &middot; 3 &middot; 5 &middot; 6 &middot; 8 &middot; 9 &middot; 10</dt><dd>Move that many holes forward.</dd></div>
+            </dl>
+          </section>
+
+          <section class="rules-block">
+            <h2>Splits &amp; swaps</h2>
+            <ul>
+              <li>A <b>7</b> is seven steps, not a number card: put all seven on one marble or divide
+                them between several. Every step must be legal, and all seven must be used or the card
+                cannot be played.</li>
+              <li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble.
+                Base and home-row marbles cannot be swapped.</li>
+              <li>A <b>4</b> only ever goes backwards, and home-row marbles are immune to it.</li>
+              <li>A moving marble can never land on, or jump over, one of your own.</li>
+            </ul>
+          </section>
+
+          <section class="rules-block">
+            <h2>Gotchas &amp; the home row</h2>
+            <ul>
+              <li>Land exactly on a rival marble and it goes back to base &mdash; that is a <b>Gotcha</b>.
+                Passing over it does nothing.</li>
+              <li>Coming out of base knocks a rival off your start spot.</li>
+              <li>After a full lap your marbles turn into your private four-hole home row; the last hole is
+                the gate.</li>
+              <li>Counts must be exact to reach the gate, and a marble at the gate is Home for good.</li>
+            </ul>
+          </section>
+
+          <section class="rules-block">
+            <h2>Toss, mercy &amp; assists</h2>
+            <ul>
+              <li>If no card in your hand can move anything, <b>throw in the whole hand</b> and sit out the
+                rest of that hand.</li>
+              <li>Throw in a hand while all four marbles are still in base and it counts as a stuck hand.
+                Three of those earn a <b>mercy Get-Out</b>: the next hand can use any card as a Get-Out,
+                unless it already holds an A, K or Joker.</li>
+              <li>When all four of your marbles are home, pick your partner to <b>back</b> for the rest of the
+                match. The game ends when both of you are home.</li>
+            </ul>
+          </section>
+
+          <section class="rules-block">
+            <h2>On the phone</h2>
+            <ul>
+              <li>The <b>?</b> button on every phone opens this same sheet.</li>
+              <li>Your move preview is private: only your phone draws the path.</li>
+              <li>A Jack asks <b>Move 11</b> or <b>Swap</b> first; a 7 uses &minus; and + per marble, then
+                Confirm.</li>
+              <li>The first phone to join is the master and picks a 4 or 6 player board; empty seats are
+                filled by bots.</li>
+            </ul>
+          </section>
+        </div>
+      </div>
     </div>
 
     <!-- Full-screen end-game celebration. It sits above the board and the
@@ -38,6 +152,7 @@
         <div class="victory-kicker">Gotcha &middot; final result</div>
         <h1 id="victory-title">TEAM 1 WINS THE GAME!</h1>
         <p id="victory-sub" class="victory-sub"></p>
+        <div id="victory-series" class="victory-series" hidden></div>
         <div id="victory-winners" class="victory-winners"></div>
         <div id="victory-stats" class="victory-stats"></div>
         <div id="victory-actions" class="victory-actions"></div>

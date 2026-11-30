@@ -8,12 +8,16 @@
   window.__stubInstalled = true;
 
   class StubAirConsole {
-    constructor() {
+    constructor(opts) {
+      this.opts = opts || {};
       this.onConnect = null;
       this.onDisconnect = null;
       this.onMessage = null;
       this.onReady = null;
       this.sent = [];
+      this.pictureRequests = [];
+      // Round boundaries signalled by the screen, oldest first.
+      this.rounds = [];
       window.__ac = this;
       setTimeout(() => typeof this.onReady === 'function' && this.onReady(), 0);
     }
@@ -35,8 +39,20 @@
       return (window.__nicknames && window.__nicknames[deviceId]) || null;
     }
 
-    getProfilePicture(deviceId) {
+    // Like the real API, size is a pixel count that defaults to 64. The
+    // requested size is recorded so the harness can check what was asked for.
+    getProfilePicture(deviceId, size) {
+      this.pictureRequests.push({ deviceId, size: size || 64 });
       return (window.__pictures && window.__pictures[deviceId]) || null;
+    }
+
+    // The real screen-only call: it maps connected controllers to player
+    // numbers and tells the platform where a round starts and stops.
+    setActivePlayers(maxPlayers) {
+      if (this.getDeviceId() !== StubAirConsole.SCREEN) {
+        throw new Error('Only the AirConsole.SCREEN can set the active players!');
+      }
+      this.rounds.push(maxPlayers);
     }
 
     getDeviceId() {
@@ -54,6 +70,7 @@
     setCustomDeviceId() {}
   }
 
+  StubAirConsole.SCREEN = 0;
   window.AirConsole = StubAirConsole;
 
   // The screen schedules turns from the animation-frame timestamp, so shifting

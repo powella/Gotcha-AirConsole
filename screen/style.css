@@ -65,8 +65,77 @@ body {
 
 .brand {
   display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.brand-text {
+  display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+/* The room talks and the cues are synthesised, so the host needs one tap to
+   silence the table. It sits in the panel header to stay reachable mid-match. */
+.mute {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0b1017;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.mute:hover,
+.mute:focus-visible {
+  color: var(--gold);
+  border-color: var(--gold);
+  outline: none;
+}
+
+.mute svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.mute .cone {
+  fill: currentColor;
+}
+
+.mute .wave,
+.mute .slash {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.mute .slash {
+  display: none;
+}
+
+.mute[aria-pressed='true'] {
+  color: #ff8a8a;
+  border-color: #7a2b2b;
+  background: #1a0f12;
+}
+
+.mute[aria-pressed='true'] .wave {
+  display: none;
+}
+
+.mute[aria-pressed='true'] .slash {
+  display: inline;
+  stroke-width: 2.2;
 }
 
 .logo {
@@ -524,5 +593,394 @@ button.gold {
     border-left: none;
     border-top: 1px solid var(--line);
     max-height: 42%;
+  }
+}
+
+/* ------------------------------------------------------------------ rules */
+
+/* The lobby rules card: short enough to read from the couch, one button from
+   the full sheet. It steps aside as soon as a match starts. */
+.rules-brief {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 210, 87, 0.4);
+  border-radius: 11px;
+  background: rgba(255, 210, 87, 0.06);
+  color: #c9d7e8;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.rules-brief[hidden] {
+  display: none;
+}
+
+.rules-brief-title {
+  margin-bottom: 6px;
+  font-family: var(--display);
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.rules-brief ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 0 9px;
+  padding-left: 15px;
+}
+
+.rules-brief li::marker {
+  color: rgba(255, 210, 87, 0.55);
+}
+
+.rules-brief button {
+  width: 100%;
+  padding: 7px 8px;
+  font-family: var(--display);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+
+#rules-full {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  justify-content: center;
+  padding: 22px;
+  overflow: auto;
+  background: rgba(4, 7, 11, 0.88);
+  backdrop-filter: blur(3px);
+}
+
+#rules-full[hidden] {
+  display: none;
+}
+
+.rules-sheet {
+  margin: auto;
+  width: min(1180px, 96vw);
+  padding: 20px 24px 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #101823, #0a0f16);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.rules-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rules-head > div {
+  flex: 1 1 auto;
+}
+
+.rules-kicker {
+  font-family: var(--display);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#rules-title {
+  margin: 4px 0 6px;
+  font-family: var(--display);
+  font-size: clamp(24px, 2.6vw, 34px);
+  letter-spacing: 0.04em;
+  color: var(--gold);
+}
+
+.rules-goal {
+  max-width: 70ch;
+  margin: 0;
+  color: #c9d7e8;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.rules-head button {
+  flex: 0 0 auto;
+  padding: 11px 18px;
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+}
+
+.rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.rules-block {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0d141d;
+}
+
+.rules-block h2 {
+  margin: 0 0 7px;
+  font-family: var(--display);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.rules-block ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 16px;
+  color: #c9d7e8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.rules-block li::marker {
+  color: rgba(255, 210, 87, 0.55);
+}
+
+.rules-block b {
+  color: #f2f6fc;
+}
+
+.rules-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.rules-cards > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.rules-cards dt {
+  flex: 0 0 130px;
+  font-family: var(--display);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+}
+
+.rules-cards dd {
+  flex: 1 1 auto;
+  margin: 0;
+  color: #c9d7e8;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* A 720p television is the tightest real target: the whole sheet has to fit
+   without a scroll nobody can perform from the couch. */
+@media (max-height: 900px) {
+  #rules-full {
+    padding: 12px;
+  }
+  .rules-sheet {
+    padding: 14px 18px 16px;
+  }
+  .rules-head {
+    padding-bottom: 10px;
+  }
+  #rules-title {
+    margin: 2px 0 4px;
+    font-size: 26px;
+  }
+  .rules-goal {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .rules-head button {
+    padding: 9px 14px;
+  }
+  .rules-grid {
+    gap: 9px;
+    margin-top: 10px;
+  }
+  .rules-block {
+    padding: 9px 12px;
+  }
+  .rules-block h2 {
+    margin-bottom: 5px;
+  }
+  .rules-block ul {
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .rules-cards {
+    gap: 3px;
+  }
+  .rules-cards dt {
+    flex-basis: 104px;
+    font-size: 10.5px;
+  }
+  .rules-cards dd {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 700px) {
+  #rules-full {
+    padding: 10px;
+  }
+  .rules-sheet {
+    padding: 14px 14px 16px;
+  }
+  .rules-head {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .rules-cards dt {
+    flex-basis: 96px;
+  }
+  .rules-cards > div {
+    flex-direction: column;
+    gap: 1px;
+  }
+}
+
+/* ------------------------------------------------------------------ series */
+
+/* The rematch keeps the score, so the tally sits under the lobby status and
+   collapses to a single line once the panel is full during a match. */
+.series {
+  border: 1px solid rgba(255, 210, 87, 0.3);
+  background: rgba(255, 210, 87, 0.05);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #c9d7e8;
+}
+
+.series-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--display);
+  font-size: 9.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.series-head span:last-child {
+  color: rgba(255, 210, 87, 0.85);
+}
+
+.series-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  color: var(--muted);
+}
+
+.series-row.lead {
+  color: var(--text);
+}
+
+.series-row .team {
+  flex: 1 1 auto;
+  font-family: var(--display);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.series-row .pips {
+  display: flex;
+  gap: 4px;
+}
+
+.series-row .pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 210, 87, 0.38);
+}
+
+.series-row .pip.on {
+  background: var(--gold);
+  border-color: var(--gold);
+  box-shadow: 0 0 8px rgba(255, 210, 87, 0.6);
+}
+
+.series-row .score {
+  width: 14px;
+  text-align: right;
+  font-family: var(--display);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.series-note {
+  margin-top: 6px;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.series-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--display);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #dbe6f4;
+}
+
+.series-line span {
+  color: var(--muted);
+}
+
+.victory-series {
+  margin: 10px 0 0;
+  font-family: var(--display);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 210, 87, 0.9);
+}
+
+/* Short panels (and the stacked phone-width layout) get the one-line tally:
+   the pips and the note do not fit beside the lobby rules card. */
+.series:not(.compact) .series-line {
+  display: none;
+}
+
+.series.compact .series-head,
+.series.compact .series-row,
+.series.compact .series-note {
+  display: none;
+}
+
+@media (max-height: 700px), (max-width: 900px) {
+  .series .series-head,
+  .series .series-row,
+  .series .series-note {
+    display: none;
+  }
+  .series:not(.compact) .series-line,
+  .series.compact .series-line {
+    display: flex;
   }
 }

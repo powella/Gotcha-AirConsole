@@ -160,6 +160,26 @@
             .find((line) => /screen build/.test(line)) || 'no build line in the panel'
         );
 
+        const mute = w.document.getElementById('mute');
+        if (mute) mute.click();
+        const mutedOn = mute && mute.getAttribute('aria-pressed');
+        const mutedLabel = mute && mute.getAttribute('aria-label');
+        if (mute) mute.click();
+        if (mute) w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'm' }));
+        const keyedOn = mute && mute.getAttribute('aria-pressed');
+        if (mute) w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'm' }));
+        log(
+          'the panel has a sound switch that mutes and unmutes',
+          Boolean(mute) &&
+            keyedOn === 'true' &&
+            mutedOn === 'true' &&
+            mute.getAttribute('aria-pressed') === 'false' &&
+            /sound off/i.test(mutedLabel || ''),
+          mute
+            ? 'muted: ' + mutedLabel + ', keyed back on: ' + keyedOn + ', now ' + mute.getAttribute('aria-label')
+            : 'no mute button in the panel'
+        );
+
         w.__fire.connect(11);
         w.__fire.connect(12);
 
@@ -480,6 +500,13 @@
         await waitFor(() => (/4 phones/.test(status()) ? true : null), 3000);
         for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ready', ready: true });
 
+        const rounds = () => (w.__ac && w.__ac.rounds) || [];
+        log(
+          'the screen starts the platform in join-anytime mode',
+          Boolean(w.__ac && w.__ac.opts && w.__ac.opts.silence_inactive_players === false),
+          w.__ac ? JSON.stringify(w.__ac.opts) : 'no SDK instance'
+        );
+
         const playing = await waitFor(() => {
           const s = lastState(w);
           return s && s.data.pub.phase === 'playing' ? s : null;
@@ -493,6 +520,11 @@
           clearInterval(beat);
           return;
         }
+        log(
+          'a match opens a platform round with the seat count',
+          rounds()[rounds().length - 1] === 4,
+          JSON.stringify(rounds())
+        );
 
         // Seats are fixed for the whole match, so the latest state per device
         // gives the device that plays each seat. The log grows to thousands of
@@ -603,9 +635,20 @@
           title + ' — ' + cards.map((c) => c.innerText.replace(/\s+/g, ' ').trim()).join(' | ')
         );
         log(
+          'the victory closes the platform round',
+          rounds()[rounds().length - 1] === 0,
+          JSON.stringify(rounds())
+        );
+        log(
           'each winner card shows their profile picture or initials',
           pictures === withPicture && fallbacks === winners.length - withPicture,
           pictures + ' pictures, ' + fallbacks + ' fallbacks, ' + cards.length + ' card(s)'
+        );
+        const asked = (w.__ac.pictureRequests || []).map((r) => r.size);
+        log(
+          'the winner pictures are requested at TV resolution',
+          withPicture > 0 && asked.length >= withPicture && asked.every((size) => size >= 256),
+          asked.length ? asked.join(', ') + ' px (the SDK defaults to 64)' : 'no picture requested'
         );
 
         const rows = [...w.document.querySelectorAll('#victory-stats .stat-row')];
