@@ -2,7 +2,7 @@
 //
 // It gives the tests three things the real SDK cannot: devices that connect and
 // disconnect on command, a log of every message the page sends, and a movable
-// animation clock so the 45 s turn deadline can be reached without waiting.
+// animation clock so the 75 s turn deadline can be reached without waiting.
 (function () {
   if (window.__stubInstalled) return;
   window.__stubInstalled = true;

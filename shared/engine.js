@@ -56,6 +56,11 @@ export function createGame(count, names) {
     handSize: 6,
     turnSeat: 0,
     phase: 'playing',
+    // The table pauses and deals as explicit phases: both hold play without
+    // touching the positions, hands or turn order underneath.
+    paused: false,
+    dealing: false,
+    dealSeq: 0,
     winnerTeam: null,
     log: [],
     seq: 0,
@@ -70,6 +75,10 @@ export function createGame(count, names) {
 // ---------------------------------------------------------------- dealing
 
 export function dealHand(g) {
+  // Every hand opens with a shuffle and a deal the whole table can see; the
+  // screen clears it once the cards have landed (see finishDealing).
+  g.dealing = true;
+  g.dealSeq = (g.dealSeq || 0) + 1;
   const size = handSizeFor(g.count, g.handCycle);
   const needed = size * g.count;
 
@@ -109,7 +118,25 @@ export function dealHand(g) {
   g.turnSeat = (g.dealer + 1) % g.count;
   g.selection = {};
   g.splitAlloc = {};
-  logEvent(g, `Hand ${g.handNumber}: ${size} cards each, dealt by ${g.players[g.dealer].name}.`);
+  logEvent(g, `Hand ${g.handNumber}: shuffled and dealt \u2014 ${size} cards each, dealer ${g.players[g.dealer].name}.`);
+}
+
+// The deal is a short table phase, so the screen ends it once the cards have
+// been dealt out rather than leaving the table held forever.
+export function finishDealing(g) {
+  if (!g || !g.dealing) return false;
+  g.dealing = false;
+  return true;
+}
+
+// Pausing suspends every clock, bot and play: nothing moves until it is lifted.
+export function setPaused(g, on) {
+  if (!g || g.phase !== 'playing') return Boolean(g && g.paused);
+  const next = Boolean(on);
+  if (next === Boolean(g.paused)) return next;
+  g.paused = next;
+  logEvent(g, next ? 'The table is paused.' : 'Play resumes.');
+  return next;
 }
 
 function endHand(g) {
@@ -289,6 +316,8 @@ export function setSplitAlloc(g, seat, alloc) {
 
 export function playOption(g, seat, cardIdx, key, alloc) {
   if (g.phase !== 'playing') return { ok: false, error: 'The game is over.' };
+  if (g.dealing) return { ok: false, error: 'The cards are still being dealt.' };
+  if (g.paused) return { ok: false, error: 'The table is paused.' };
   if (g.turnSeat !== seat) return { ok: false, error: 'It is not your turn.' };
   const hand = g.hands[seat] || [];
   const card = hand[cardIdx];
@@ -366,6 +395,8 @@ export function playOption(g, seat, cardIdx, key, alloc) {
 
 export function tossHand(g, seat) {
   if (g.phase !== 'playing') return { ok: false, error: 'The game is over.' };
+  if (g.dealing) return { ok: false, error: 'The cards are still being dealt.' };
+  if (g.paused) return { ok: false, error: 'The table is paused.' };
   if (g.turnSeat !== seat) return { ok: false, error: 'It is not your turn.' };
   const player = g.players[seat];
   const controlSeat = controlSeatOf(g, seat);
@@ -445,6 +476,9 @@ export function personalView(g, seat) {
       alloc,
       remaining: Math.max(0, 7 - alloc.length),
       canAdd: info.canAdd,
+      // Which marbles are even in play, so the phone can leave base and gate
+      // marbles out of the step picker instead of listing them as targets.
+      active: info.active,
       valid: info.valid,
       complete: alloc.length === 7 && info.valid,
     };
@@ -487,6 +521,9 @@ export function publicView(g) {
     deckLeft: g.deck.length,
     discarded: g.discarded,
     winnerTeam: g.winnerTeam,
+    paused: Boolean(g.paused),
+    dealing: Boolean(g.dealing),
+    dealSeq: g.dealSeq || 0,
     players: g.players.map((p) => ({
       seat: p.seat,
       name: p.name,

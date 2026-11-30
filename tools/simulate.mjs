@@ -1,7 +1,17 @@
 // Headless engine check: play whole games with random legal moves and assert
 // the invariants that matter (no stalls, no orphans, hands always complete).
 
-import { createGame, playOption, tossHand, chooseAssist, personalView, controlSeatOf } from '../shared/engine.js';
+import {
+  createGame,
+  playOption,
+  tossHand,
+  chooseAssist,
+  personalView,
+  controlSeatOf,
+  finishDealing,
+  setSelection,
+  setPaused,
+} from '../shared/engine.js';
 import { findSplitAlloc, hasAnyMove } from '../shared/rules.js';
 import { restorableSeat } from '../shared/seats.js';
 
@@ -22,6 +32,8 @@ function playGame(count, seed) {
 
   for (let guard = 0; guard < 40000; guard += 1) {
     if (game.phase === 'over') break;
+    // The screen releases the table at the end of each shuffle and deal beat.
+    if (game.dealing) finishDealing(game);
     const seat = game.turnSeat;
     const view = personalView(game, seat);
 
@@ -132,4 +144,59 @@ for (const [label, rows, count, nickname, expected] of reclaimCases) {
   if (seat !== expected) throw new Error(`seat reclaim (${label}): expected ${expected}, got ${seat}`);
 }
 console.log('seat reclaim  :', reclaimCases.length, 'cases passed');
+
+// A fresh match puts every marble in its base, and a 7 never targets a marble
+// that is out of play: base and gate marbles are not steps to spend.
+const fresh = createGame(4, ['A', 'B', 'C', 'D']);
+if (fresh.dealing !== true) throw new Error('a new match does not open with a shuffle and deal');
+finishDealing(fresh);
+const parked = fresh.players.flatMap((p) => p.marbles).filter((m) => m.zone !== 'base');
+if (parked.length !== 0) throw new Error(`${parked.length} marbles start outside base`);
+
+fresh.hands[0] = [{ id: 'X7', rank: '7', suit: 'S' }];
+fresh.turnSeat = 0;
+const p0 = fresh.players[0];
+p0.marbles[0].zone = 'base';
+p0.marbles[0].p = -1;
+p0.marbles[1].zone = 'track';
+p0.marbles[1].p = 3;
+p0.marbles[2].zone = 'home';
+p0.marbles[2].p = fresh.trackLength + 1;
+p0.marbles[3].zone = 'done';
+p0.marbles[3].p = fresh.trackLength + 3;
+setSelection(fresh, 0, 0, 'split');
+const seven = personalView(fresh, 0).split;
+const addable = Object.keys(seven.canAdd).filter((id) => seven.canAdd[id]);
+if (!addable.includes('s0m1') || !addable.includes('s0m2')) {
+  throw new Error(`the 7 misses marbles in play: ${JSON.stringify(seven.canAdd)}`);
+}
+if (addable.includes('s0m0') || addable.includes('s0m3')) {
+  throw new Error(`the 7 offers marbles out of play: ${JSON.stringify(seven.canAdd)}`);
+}
+if (seven.active.s0m0 !== false || seven.active.s0m1 !== true) {
+  throw new Error('the 7 does not report which marbles are in play');
+}
+const badSplit = playOption(fresh, 0, 0, 'split', ['s0m0', 's0m0', 's0m0', 's0m0', 's0m0', 's0m0', 's0m0']);
+if (badSplit.ok) throw new Error('a 7 accepted steps on a marble still in base');
+
+// Pause and deal both hold play, and lifting them leaves the position intact.
+const held = createGame(4, ['A', 'B', 'C', 'D']);
+const beforeZones = JSON.stringify(held.players.map((p) => p.marbles.map((m) => m.zone)));
+const dealt = playOption(held, held.turnSeat, 0, 'split');
+if (dealt.ok || !/still being dealt/.test(dealt.error)) {
+  throw new Error(`a hand was not held during the deal: ${JSON.stringify(dealt)}`);
+}
+finishDealing(held);
+if (!setPaused(held, true)) throw new Error('the table refused to pause');
+const frozen = playOption(held, held.turnSeat, 0, 'split');
+if (frozen.ok || !/paused/.test(frozen.error)) {
+  throw new Error(`a hand was not held while paused: ${JSON.stringify(frozen)}`);
+}
+const frozenToss = tossHand(held, held.turnSeat);
+if (frozenToss.ok || !/paused/.test(frozenToss.error)) throw new Error('a hand could be tossed while the table was paused');
+setPaused(held, false);
+if (JSON.stringify(held.players.map((p) => p.marbles.map((m) => m.zone))) !== beforeZones) {
+  throw new Error('pausing moved marbles');
+}
+console.log('phases        : deal, pause and the 7 target rule passed');
 console.log('OK engine simulation passed');

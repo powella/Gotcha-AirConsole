@@ -128,6 +128,8 @@
         const deviceId = deviceOf(seat);
         const state = lastState(win, deviceId);
         if (!deviceId || !state || !state.data.you || !state.data.you.isTurn) return false;
+        // A hand still being dealt cannot be played; the caller waits it out.
+        if (state.data.pub.dealing || state.data.pub.paused) return false;
         for (const entry of state.data.you.cards || []) {
           const option = (entry.options || []).find((o) => o.type !== 'split' && o.key && (o.path || []).length);
           if (option) {
@@ -205,6 +207,29 @@
           started && started.data.pub.count === 4,
           started ? 'seats ' + started.data.pub.players.map((p) => p.name).join(', ') : 'no playing state'
         );
+        const startZones = started ? [...new Set(started.data.pub.marbles.flat().map((m) => m.zone))] : [];
+        log(
+          'a new match starts with every marble in its base',
+          Boolean(started) &&
+            started.data.pub.marbles.flat().length === 16 &&
+            startZones.length === 1 &&
+            startZones[0] === 'base',
+          started ? startZones.join(', ') || 'no marbles' : 'no board'
+        );
+        log(
+          'each hand opens with a shuffle and deal phase',
+          Boolean(started && started.data.pub.dealing === true),
+          started ? 'dealing: ' + started.data.pub.dealing : 'no state'
+        );
+        const dealt = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.dealing === false ? s : null;
+        }, 4000);
+        log(
+          'the deal releases the table once the cards are out',
+          Boolean(dealt),
+          dealt ? 'hand ' + dealt.data.pub.handNumber + ' live' : 'the table stayed in the deal'
+        );
 
         // A phone drops: the table keeps playing with a bot in that seat.
         w.__fire.disconnect(12);
@@ -267,8 +292,50 @@
         const deviceId = human.data.pub.turnSeat === 0 ? 11 : 12;
         await sleep(150); // let the turn clock arm itself for this turn
 
+        const clockEl = w.document.getElementById('clock');
+        log(
+          'the turn clock sits in the panel, clear of the board',
+          Boolean(clockEl) &&
+            !clockEl.hidden &&
+            /Turn \d+s/.test(clockEl.textContent) &&
+            Boolean(clockEl.closest('#panel')),
+          clockEl
+            ? clockEl.textContent + ' in ' + (clockEl.closest('#panel') ? 'the panel' : 'the board')
+            : 'no clock element'
+        );
+
+        // Pause: the overlay covers the board, every clock stops and a warp well
+        // past the deadline must not auto-play the turn.
+        const pauseBtn = w.document.getElementById('pause-toggle');
+        const pauseLayer = w.document.getElementById('pause');
         w.__fire.clear();
-        w.__warp(36000); // 45 s turn, warning at 10 s left
+        if (pauseBtn) pauseBtn.click();
+        const paused = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.paused && pauseLayer && !pauseLayer.hidden ? s : null;
+        }, 1500);
+        w.__warp(30000);
+        await sleep(900);
+        const pausedSafe = !tableLog().some((l) => /ran out of time/.test(l));
+        w.__fire.clear();
+        if (pauseBtn) pauseBtn.click();
+        const resumed = await waitFor(() => {
+          const s = lastState(w);
+          return s && !s.data.pub.paused && pauseLayer && pauseLayer.hidden ? s : null;
+        }, 1500);
+        log(
+          'the pause overlay freezes the whole table',
+          Boolean(paused) && Boolean(pausedSafe),
+          paused ? 'pause visible, no timeout while frozen' : 'the table never paused'
+        );
+        log(
+          'resuming hands the frozen turn back its clock',
+          Boolean(resumed) && pauseBtn.getAttribute('aria-pressed') === 'false',
+          resumed ? 'playing again with the turn intact' : 'the table stayed paused'
+        );
+
+        w.__fire.clear();
+        w.__warp(65000); // 75 s turn, warning at 10 s left
         const hurry = await waitFor(
           () => w.__fire.messages().find((m) => m.data && m.data.t === 'hurry' && m.deviceId === deviceId),
           1200
@@ -584,6 +651,12 @@
               over = newest;
               break;
             }
+            // The screen holds play for the shuffle and deal at the head of
+            // every hand, so the scripted table waits it out too.
+            if (newest.data.pub.dealing) {
+              await sleep(40);
+              continue;
+            }
             const seat = newest.data.pub.turnSeat;
             const deviceId = devices.get(seat);
             const mine = deviceId === undefined ? null : latest.get(deviceId);
@@ -883,6 +956,115 @@
           Boolean(vote),
           vote ? JSON.stringify(vote.data) : 'nothing sent'
         );
+
+        // The hand stays visible while an opponent plays: no taps, full cards.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 1 },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isTurn: false,
+            finished: false,
+            controlSeat: 0,
+            hand: [
+              { id: '1S2', rank: '2', suit: 'S' },
+              { id: '1S7', rank: '7', suit: 'S' },
+              { id: '1HK', rank: 'K', suit: 'H' },
+            ],
+            cards: [],
+          },
+        });
+        const waitingHand = await waitFor(() => {
+          const cards = [...w.document.querySelectorAll('.hand.readonly .card')];
+          return cards.length === 3 ? cards : null;
+        }, 1500);
+        log(
+          'the phone keeps its hand on screen while an opponent plays',
+          Boolean(waitingHand) && waitingHand.every((c) => !c.getAttribute('data-act')),
+          waitingHand ? waitingHand.map((c) => c.innerText.replace(/\s+/g, '')).join(' ') : body().slice(0, 90)
+        );
+
+        // A paused table reaches the phone, and the phone can release it again.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, paused: true },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const pausedView = await waitFor(() => (/table paused/i.test(body()) ? body() : null), 1200);
+        w.__fire.clear();
+        const resumeBtn = w.document.querySelector('[data-act="pause"]');
+        if (resumeBtn) resumeBtn.click();
+        const resumeSend = await waitFor(() => sentOf('pause').slice(-1)[0], 1000);
+        log(
+          'a paused table reaches the phone and can be resumed from it',
+          Boolean(pausedView) && Boolean(resumeSend),
+          resumeSend ? JSON.stringify(resumeSend.data) : 'no pause message sent'
+        );
+
+        // A seven lists only marbles already in play: base and gate marbles are
+        // not offered as targets at all.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: {
+            ...assistState.pub,
+            turnSeat: 0,
+            paused: false,
+            dealing: false,
+            marbles: [
+              [
+                { id: 's0m0', zone: 'base', p: -1 },
+                { id: 's0m1', zone: 'track', p: 3 },
+                { id: 's0m2', zone: 'home', p: 73 },
+                { id: 's0m3', zone: 'done', p: 75 },
+              ],
+              [],
+              [],
+              [],
+            ],
+          },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isTurn: true,
+            finished: false,
+            controlSeat: 0,
+            hand: [{ id: '1S7', rank: '7', suit: 'S' }],
+            cards: [
+              {
+                idx: 0,
+                card: { id: '1S7', rank: '7', suit: 'S' },
+                options: [{ key: 'split', type: 'split', marble: null, label: 'split 7 steps', short: 'split' }],
+              },
+            ],
+            selection: { cardIdx: 0, key: 'split' },
+            split: {
+              alloc: [],
+              remaining: 7,
+              canAdd: { s0m0: false, s0m1: true, s0m2: true, s0m3: false },
+              active: { s0m0: false, s0m1: true, s0m2: true, s0m3: false },
+              valid: true,
+              complete: false,
+            },
+          },
+        });
+        const splitCard = w.document.querySelector('[data-act="card"]');
+        if (splitCard) splitCard.click();
+        const splitRows = await waitFor(() => {
+          const rows = [...w.document.querySelectorAll('.split-row')];
+          return rows.length ? rows : null;
+        }, 1200);
+        log(
+          'the 7 picker leaves marbles out of play off the list',
+          Boolean(splitRows) &&
+            splitRows.length === 2 &&
+            /only moves marbles already out/i.test(body()) &&
+            splitRows.every((r) => !/Marble 1 |Marble 4/.test(r.innerText)),
+          splitRows
+            ? splitRows.map((r) => r.innerText.replace(/\s+/g, ' ').trim()).join(' | ')
+            : 'no split rows'
+        );
+
       }
 
       (async () => {

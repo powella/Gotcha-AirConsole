@@ -232,6 +232,55 @@ body {
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 
+/* The hand while someone else is playing: readable and complete, but inert. */
+.hand.readonly .card {
+  opacity: 0.74;
+  filter: saturate(0.75);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+  cursor: default;
+}
+
+.hand.readonly .card.selected {
+  transform: none;
+  border-color: transparent;
+}
+
+/* Pause: the table is frozen, and the phone says so above the hand. */
+.paused-banner {
+  margin: 8px 0 2px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 210, 87, 0.6);
+  background: rgba(255, 210, 87, 0.09);
+  color: #ffe9a8;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.paused-banner b {
+  display: block;
+  font-family: var(--display);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: 12.5px;
+  color: var(--gold);
+  margin-bottom: 4px;
+}
+
+.pause-btn {
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+/* Split picker: why a marble is missing from the list. */
+.split-note {
+  margin: 2px 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .card.selected {
   z-index: 2;
   transform: translateY(-15px) scale(1.05);

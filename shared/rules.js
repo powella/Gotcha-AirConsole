@@ -218,6 +218,7 @@ export function findSplitAlloc(g, seat, ownerSeat, total = 7) {
     if (seen.has(key)) return false;
     seen.add(key);
     for (const marble of state.players[ownerSeat].marbles) {
+      if (!inPlayMarble(marble)) continue;
       const plan = planForward(state, ownerSeat, marble, 1);
       if (!plan) continue;
       const next = cloneSim(state);
@@ -232,6 +233,12 @@ export function findSplitAlloc(g, seat, ownerSeat, total = 7) {
   return dfs(sim, total) ? out.slice() : null;
 }
 
+// A step can only be spent on a marble that is actually in play: base marbles
+// and marbles already sitting on the gate are never 7 targets.
+export function inPlayMarble(marble) {
+  return Boolean(marble && (marble.zone === 'track' || marble.zone === 'home'));
+}
+
 // Validate a step allocation and report which marbles may take one more step.
 export function splitAllocInfo(g, seat, ownerSeat, alloc) {
   const sim = makeSim(g);
@@ -240,7 +247,7 @@ export function splitAllocInfo(g, seat, ownerSeat, alloc) {
 
   for (const id of list) {
     const found = findMarbleIn(sim, id);
-    if (!found || found.seat !== ownerSeat) {
+    if (!found || found.seat !== ownerSeat || !inPlayMarble(found.marble)) {
       valid = false;
       break;
     }
@@ -252,14 +259,17 @@ export function splitAllocInfo(g, seat, ownerSeat, alloc) {
     applyPlanToSim(sim, plan);
   }
 
+  const active = {};
   const canAdd = {};
-  if (valid && list.length < 7) {
-    for (const marble of sim.players[ownerSeat].marbles) {
-      canAdd[marble.id] = Boolean(planForward(sim, ownerSeat, marble, 1));
-    }
+  for (const marble of sim.players[ownerSeat].marbles) {
+    active[marble.id] = inPlayMarble(marble);
+    canAdd[marble.id] = active[marble.id] && Boolean(planForward(sim, ownerSeat, marble, 1));
+  }
+  if (!valid || list.length >= 7) {
+    for (const id of Object.keys(canAdd)) canAdd[id] = false;
   }
 
-  return { valid, used: list.length, remaining: 7 - list.length, canAdd, sim };
+  return { valid, used: list.length, remaining: 7 - list.length, active, canAdd, sim };
 }
 
 // ---------------------------------------------------------------- card options

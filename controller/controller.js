@@ -278,6 +278,9 @@ function topbar(badge, isTurn) {
     `<span class="chip" style="width:12px;height:12px;border-radius:50%;background:${colorOf(you.seat)}"></span>` +
     `<div><div class="me">${escapeHtml(you.name)}</div>${partner}</div>` +
     `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
+    `<button class="help-btn pause-btn" data-act="pause" aria-label="${
+      pub && pub.paused ? 'Resume the match' : 'Pause the match'
+    }">${pub && pub.paused ? '\u25B6' : 'II'}</button>` +
     `<button class="help-btn" data-act="help" aria-label="How to play">?</button>` +
     `</div>`
   );
@@ -300,17 +303,22 @@ function scoreboard() {
   return `<div class="section-title">Table</div><div class="teams">${rows}</div>`;
 }
 
-function cardHtml(card, idx) {
-  const entry = you.cards[idx];
-  const live = entry.options.length > 0;
-  const selected = sel.cardIdx === idx;
+function cardHtml(card, idx, opts = {}) {
+  const entry = (you.cards || [])[idx];
+  const live =
+    opts.playable === undefined ? Boolean(entry && entry.options.length > 0) : Boolean(opts.playable);
+  const selected = opts.selected === undefined ? sel.cardIdx === idx : Boolean(opts.selected);
+  const readonly = Boolean(opts.readonly);
   const isJoker = card.rank === 'JOKER';
   const red = card.suit === 'H' || card.suit === 'D';
   const rankText = isJoker ? 'JOKER' : card.rank;
   const suitText = isJoker ? '\u2605' : SUIT_SYMBOL[card.suit] || '';
   return (
-    `<div class="card ${red ? 'red' : ''} ${isJoker ? 'joker' : ''} ${live ? '' : 'dead'} ${selected ? 'selected' : ''}" ` +
-    `data-act="card" data-idx="${idx}">` +
+    `<div class="card ${red ? 'red' : ''} ${isJoker ? 'joker' : ''} ${live ? '' : 'dead'} ${
+      selected ? 'selected' : ''
+    } ${readonly ? 'readonly' : ''}" ` +
+    (readonly ? '' : `data-act="card" data-idx="${idx}"`) +
+    `>` +
     `<span class="rank">${escapeHtml(rankText)}</span>` +
     `<span class="suit">${suitText}</span>` +
     `</div>`
@@ -416,7 +424,16 @@ function jackHtml(cardEntry) {
 function splitHtml() {
   const split = you.split || { alloc: [], remaining: 7, canAdd: {}, valid: true };
   const actor = you.controlSeat === null ? you.seat : you.controlSeat;
-  const rows = [0, 1, 2, 3]
+  const marbles = (pub && pub.marbles && pub.marbles[actor]) || [];
+  // A seven only moves marbles that are already out; base and gate marbles are
+  // left out of the picker rather than being listed as targets that refuse.
+  const inPlay = [0, 1, 2, 3].filter((idx) => {
+    const id = `s${actor}m${idx}`;
+    if (split.active) return split.active[id] !== false;
+    const marble = marbles[idx];
+    return Boolean(marble && (marble.zone === 'track' || marble.zone === 'home'));
+  });
+  const rows = inPlay
     .map((idx) => {
       const id = `s${actor}m${idx}`;
       const used = alloc.filter((x) => x === id).length;
@@ -431,6 +448,11 @@ function splitHtml() {
       );
     })
     .join('');
+  const parked = 4 - inPlay.length;
+  const parkedNote = parked
+    ? `<div class="split-note">${parked} marble${parked === 1 ? '' : 's'} still in base or home &mdash; ` +
+      `a 7 only moves marbles already out.</div>`
+    : '';
   const left = split.remaining;
   const ready = left === 0 && split.complete;
   const title = ready
@@ -440,6 +462,7 @@ function splitHtml() {
       : `Split 7 steps &middot; ${left} left`;
   return (
     `<div class="section-title ${ready ? 'ready' : left === 0 ? 'warn' : ''}">${title}</div>` +
+    parkedNote +
     `<div class="options">${rows}</div>`
   );
 }
@@ -482,6 +505,20 @@ function assistHtml() {
   );
 }
 
+// The hand stays on the phone while someone else is playing: that is when a
+// player works out which card to hold. Read-only cards, no taps.
+function handOnlyHtml(label) {
+  const hand = (you && you.hand) || [];
+  if (!hand.length) return '';
+  const cards = hand
+    .map((card, idx) => cardHtml(card, idx, { readonly: true, playable: true }))
+    .join('');
+  return (
+    `<div class="section-title">${escapeHtml(label || 'Your hand')}</div>` +
+    `<div class="hand readonly" style="--focus:${colorOf(you.seat)}">${cards}</div>`
+  );
+}
+
 function renderWaiting() {
   const turnPlayer = pub.players[pub.turnSeat];
   const badge = you.finished ? 'Home' : `${pub.handSize} cards`;
@@ -490,6 +527,29 @@ function renderWaiting() {
     topbar(badge, false) +
     `<div class="waiting"><b>${escapeHtml(turnPlayer ? turnPlayer.name : 'Someone')}</b> is playing&hellip;` +
     `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}</div>` +
+    handOnlyHtml('Your hand') +
+    scoreboard() +
+    (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
+}
+
+// A paused table: the phone keeps the hand readable but nothing can be sent.
+function renderPaused() {
+  root.innerHTML =
+    topbar('Paused', false) +
+    `<div class="paused-banner"><b>Table paused</b><br>Clocks, bots and hands are on hold. ` +
+    `Any phone can resume.</div>` +
+    handOnlyHtml('Your hand') +
+    `<button class="primary" data-act="pause">Resume the match</button>` +
+    scoreboard() +
+    (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
+}
+
+// The shuffle and deal beat at the head of a hand is visible on the phone too.
+function renderDealing() {
+  root.innerHTML =
+    topbar('Dealing', false) +
+    `<div class="waiting"><b>Shuffling &amp; dealing&hellip;</b><br>Hand ${pub.handNumber} &middot; ` +
+    `${pub.handSize} cards each</div>` +
     scoreboard() +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
@@ -500,19 +560,31 @@ function renderWaiting() {
 // code running in a plain browser.
 function rumble(role) {
   const hit = role === 'hit';
-  const api = airconsole && typeof airconsole.vibrate === 'function' ? airconsole : null;
-  try {
-    if (!api) {
-      buzz(hit ? [500] : [200, 100, 200]);
-    } else if (hit) {
-      api.vibrate(500);
-    } else {
-      api.vibrate(200);
-      setTimeout(() => api.vibrate(200), 300);
+  const pattern = hit ? [500] : [200, 100, 200];
+  // The platform motor and the browser motor are separate on a handset, so both
+  // are driven: either one reaching hardware is enough, and firing both is
+  // harmless. The browser motor also covers a phone whose AirConsole bridge
+  // stops answering, which is what made the death buzz go missing.
+  if (airconsole && typeof airconsole.vibrate === 'function') {
+    try {
+      if (hit) {
+        airconsole.vibrate(500);
+      } else {
+        airconsole.vibrate(200);
+        setTimeout(() => {
+          try {
+            airconsole.vibrate(200);
+          } catch {
+            buzz(pattern);
+          }
+        }, 300);
+      }
+    } catch {
+      buzz(pattern);
+      return;
     }
-  } catch {
-    buzz(hit ? [500] : [200, 100, 200]);
   }
+  buzz(pattern);
 }
 
 // Haptics are a nicety, never a requirement.
@@ -558,7 +630,7 @@ function helpHtml() {
     `<h3>Every turn</h3>` +
     `<ul>` +
     `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
-    `<li>45 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
+    `<li>75 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
     `<li>When every phone has played or thrown in, a fresh hand is dealt.</li>` +
     `</ul>` +
     `<h3>The cards</h3>` +
@@ -772,6 +844,14 @@ function render() {
     renderOver();
     return;
   }
+  if (pub.paused) {
+    renderPaused();
+    return;
+  }
+  if (pub.dealing) {
+    renderDealing();
+    return;
+  }
   if (you.needAssistChoice) {
     root.innerHTML = topbar('Home', false) + assistHtml() + scoreboard();
     return;
@@ -798,6 +878,12 @@ root.addEventListener('click', (event) => {
   }
 
   if (!you) return;
+
+  // Any phone at the table can freeze it and any can release it again.
+  if (act === 'pause') {
+    send({ t: 'pause' });
+    return;
+  }
 
   if (act === 'mode' && lobby) {
     lobby.mode = target.getAttribute('data-mode') === 'six' ? 'six' : 'auto';

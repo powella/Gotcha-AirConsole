@@ -17,6 +17,16 @@
             <div id="overlay-actions"></div>
           </div>
         </div>
+        <!-- Pause layer: the board stays visible underneath, dimmed and
+             blurred, so the table can see nothing is happening. -->
+        <div id="pause" hidden>
+          <div class="pause-card">
+            <div class="pause-kicker">Gotcha &middot; table</div>
+            <h2>PAUSED</h2>
+            <p>Clocks, bots and hands are on hold. Any phone can resume, or press <b>P</b>.</p>
+            <button id="pause-resume" class="gold">RESUME</button>
+          </div>
+        </div>
       </div>
       <aside id="panel">
         <div class="brand">
@@ -24,16 +34,27 @@
             <span class="logo">GOTCHA</span>
             <span class="tagline">Card marble board &middot; 4 or 6 players</span>
           </div>
-          <button id="mute" class="mute" type="button" aria-pressed="false" aria-label="Sound on — mute">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path class="cone" d="M4 9h3.2L13 4.6v14.8L7.2 15H4z" />
-              <path class="wave" d="M16.4 8.6a4.8 4.8 0 0 1 0 6.8" />
-              <path class="wave" d="M19.1 6a8.6 8.6 0 0 1 0 12" />
-              <path class="slash" d="M16 9.6l5.6 5.6" />
-              <path class="slash" d="M21.6 9.6L16 15.2" />
-            </svg>
-          </button>
+          <div class="brand-tools">
+            <button id="pause-toggle" class="mute pause" type="button" aria-pressed="false" aria-label="Pause the match" title="Pause (P)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="bar" d="M8 5h3v14H8z" />
+                <path class="bar" d="M13 5h3v14h-3z" />
+                <path class="play" d="M8 5l11 7-11 7z" />
+              </svg>
+            </button>
+            <button id="mute" class="mute" type="button" aria-pressed="false" aria-label="Sound on — mute">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="cone" d="M4 9h3.2L13 4.6v14.8L7.2 15H4z" />
+                <path class="wave" d="M16.4 8.6a4.8 4.8 0 0 1 0 6.8" />
+                <path class="wave" d="M19.1 6a8.6 8.6 0 0 1 0 12" />
+                <path class="slash" d="M16 9.6l5.6 5.6" />
+                <path class="slash" d="M21.6 9.6L16 15.2" />
+              </svg>
+            </button>
+          </div>
         </div>
+        <!-- The turn clock lives in the panel, never over the board. -->
+        <div id="clock" class="clock" hidden>Turn</div>
         <div id="status" class="status"></div>
         <div id="series" class="series" hidden></div>
         <div id="players" class="players"></div>
@@ -72,7 +93,7 @@
             <h2>Every turn</h2>
             <ul>
               <li>Tap a card on your phone, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>
-              <li>A turn lasts 45 seconds: you get a buzz with 10 seconds left, and the table plays a
+              <li>A turn lasts 75 seconds: you get a buzz with 10 seconds left, and the table plays a
                 card for you if the clock runs out.</li>
               <li>A hand ends when every phone has played or thrown in; then a fresh hand is dealt.</li>
             </ul>

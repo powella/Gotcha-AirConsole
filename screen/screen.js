@@ -11,6 +11,8 @@ import {
   setSelection,
   setSplitAlloc,
   note,
+  finishDealing,
+  setPaused,
 } from '../shared/engine.js';
 import { buildBoard, positionOf } from '../shared/board.js';
 import {
@@ -46,6 +48,10 @@ const panelPlayers = document.getElementById('players');
 const panelLog = document.getElementById('log');
 const panelActions = document.getElementById('actions');
 const muteBtn = document.getElementById('mute');
+const clockEl = document.getElementById('clock');
+const pauseEl = document.getElementById('pause');
+const pauseBtn = document.getElementById('pause-toggle');
+const pauseResume = document.getElementById('pause-resume');
 const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayText = document.getElementById('overlay-text');
@@ -103,8 +109,10 @@ let connectSeq = 0; // order of connection, so the first human keeps the master
 const connLog = [];
 let connSeq = 0;
 let bootLine = '';
-// A human turn gets a deadline so one idle phone cannot stall the table.
-const TURN_MS = 45000;
+// A human turn gets a deadline so one idle phone cannot stall the table. The
+// window is generous: a turn often means reading a fresh hand and counting two
+// or three possible landings.
+const TURN_MS = 75000;
 const HURRY_MS = 10000;
 // A phone beats every 4 s. A seat that has said nothing for this long is treated
 // as gone even when the SDK never reported a disconnect, and a bot covers it.
@@ -118,6 +126,15 @@ const lastSeen = new Map();
 let turnKey = '';
 let turnEnds = 0;
 let turnWarned = false;
+// Pause and deal are table phases with their own timers; the last frame time is
+// shared so both can be measured against the same clock the turn uses.
+let clockNow = 0;
+let pausedAt = 0;
+let dealTimer = 0;
+let dealStart = 0;
+let dealKey = '';
+// The shuffle and deal beat at the head of every hand. Play is held for it.
+const DEAL_MS = 1200;
 let lastTurnKey = '';
 let lastPhase = 'lobby';
 let prevHome = {};
@@ -125,7 +142,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-11-29 platform';
+const BUILD = '2026-11-30 feedback';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -222,6 +239,80 @@ window.addEventListener('keydown', (event) => {
 });
 setMuted(false);
 
+// ------------------------------------------------------------------ pause
+
+// Pausing freezes the table in place: the overlay covers the board, every turn
+// clock stops, bots are cancelled and the engine refuses plays until it lifts.
+function renderPause() {
+  const on = Boolean(game && game.paused && game.phase === 'playing');
+  pauseEl.hidden = !on;
+  pauseBtn.setAttribute('aria-pressed', String(on));
+  pauseBtn.setAttribute('aria-label', on ? 'Resume the match' : 'Pause the match');
+  pauseBtn.title = on ? 'Resume (P)' : 'Pause (P)';
+  pauseBtn.disabled = !game || game.phase !== 'playing';
+}
+
+function togglePause(force) {
+  if (!game || game.phase !== 'playing') return false;
+  const next = typeof force === 'boolean' ? force : !game.paused;
+  if (next === Boolean(game.paused)) return next;
+  setPaused(game, next);
+  if (next) {
+    pausedAt = clockNow;
+    if (botTimer) {
+      clearTimeout(botTimer);
+      botTimer = null;
+    }
+  } else {
+    // The frozen turn keeps the time it had left rather than losing the pause.
+    if (pausedAt && turnEnds) turnEnds += clockNow - pausedAt;
+    pausedAt = 0;
+    scheduleBots();
+  }
+  renderPause();
+  sendAll();
+  return next;
+}
+
+pauseBtn.addEventListener('click', () => togglePause());
+pauseResume.addEventListener('click', () => togglePause(false));
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'p' || event.key === 'P') togglePause();
+});
+
+// ---------------------------------------------------------------- shuffle & deal
+
+// Each hand opens with a shuffle and a deal the whole table can see. The screen
+// owns the beat: it holds play for it, runs the card animation, then releases
+// the engine and lets the bots think again.
+function watchDeal() {
+  if (!game) {
+    dealKey = '';
+    return;
+  }
+  if (!game.dealing) {
+    if (dealTimer) {
+      clearTimeout(dealTimer);
+      dealTimer = 0;
+    }
+    return;
+  }
+  const key = `${game.handNumber}:${game.dealSeq || 0}`;
+  if (key === dealKey) return;
+  dealKey = key;
+  dealStart = clockNow;
+  if (dealTimer) clearTimeout(dealTimer);
+  dealTimer = setTimeout(finishDealNow, DEAL_MS);
+}
+
+function finishDealNow() {
+  dealTimer = 0;
+  if (!game || !game.dealing) return;
+  finishDealing(game);
+  sendAll();
+  scheduleBots();
+}
+
 function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {}) {
   if (muted) return;
   const ac = audioCtx();
@@ -270,6 +361,9 @@ function tableSounds() {
 // ------------------------------------------------------------------ turn clock
 
 function syncTurnClock(now) {
+  // A paused table keeps its armed deadline: syncTurnClock only clears it when
+  // the match itself is no longer being played.
+  if (game && game.paused) return;
   if (!game || game.phase !== 'playing') {
     turnKey = '';
     turnEnds = 0;
@@ -285,7 +379,7 @@ function syncTurnClock(now) {
 // A human who stops playing is covered by the bot chooser rather than pausing
 // the table; their phone gets one warning buzz first.
 function watchTurn(now) {
-  if (!game || game.phase !== 'playing') return;
+  if (!game || game.phase !== 'playing' || game.paused) return;
   syncTurnClock(now);
   const rec = seats[game.turnSeat];
   if (!rec || rec.bot || !turnEnds) return;
@@ -309,28 +403,24 @@ function watchTurn(now) {
   }
 }
 
-function drawTurnClock(now) {
-  if (!game || game.phase !== 'playing' || !turnEnds) return;
+// The countdown is a panel row beside the status, so it never sits over the
+// track, the base bays or a marble on its way home.
+function renderClock(now) {
+  if (!game || game.phase !== 'playing' || game.paused || game.dealing || !turnEnds) {
+    clockEl.hidden = true;
+    return;
+  }
   const rec = seats[game.turnSeat];
-  if (!rec || rec.bot) return;
+  if (!rec || rec.bot) {
+    clockEl.hidden = true;
+    return;
+  }
   const left = Math.max(0, turnEnds - now);
-  const hurry = left <= HURRY_MS;
-  const w = 168;
-  const h = 34;
-  ctx.save();
-  roundRect(ctx, 500 - w / 2, 26, w, h, 17);
-  ctx.fillStyle = 'rgba(8,12,18,0.82)';
-  ctx.fill();
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = hurry ? 'rgba(255,93,93,0.9)' : 'rgba(255,210,87,0.6)';
-  ctx.stroke();
-  ctx.fillStyle = hurry ? '#ff9b9b' : '#ffd257';
-  ctx.font = '700 15px Orbitron, "Trebuchet MS", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`TURN ${Math.ceil(left / 1000)}s`, 500, 44);
-  ctx.restore();
-  ctx.textBaseline = 'alphabetic';
+  const urgency = left <= HURRY_MS;
+  const text = `Turn ${Math.ceil(left / 1000)}s`;
+  if (clockEl.textContent !== text) clockEl.textContent = text;
+  clockEl.classList.toggle('hurry', urgency);
+  clockEl.hidden = false;
 }
 
 function marbleInfo(id) {
@@ -690,6 +780,12 @@ function startMatch(live, count) {
   focusMarble = null;
   turnKey = '';
   turnEnds = 0;
+  pausedAt = 0;
+  dealKey = '';
+  if (dealTimer) {
+    clearTimeout(dealTimer);
+    dealTimer = 0;
+  }
   lastTurnKey = '';
   lastPhase = 'playing';
   prevHome = {};
@@ -727,7 +823,14 @@ function resetToLobby() {
   lastPhase = 'lobby';
   prevHome = {};
   focusMarble = null;
+  pausedAt = 0;
+  dealKey = '';
+  if (dealTimer) {
+    clearTimeout(dealTimer);
+    dealTimer = 0;
+  }
   rematchVotes = new Set();
+  clockEl.hidden = true;
   hideVictory(true);
   // The board is back to the lobby, so the game-over card must not linger.
   overlay.hidden = true;
@@ -1096,6 +1199,7 @@ function sendAll() {
   } else if (!game) {
     sendLobbyAll();
   }
+  watchDeal();
   tableSounds();
   updatePanel();
   if (game && game.phase === 'over') {
@@ -1171,6 +1275,12 @@ function handleMessage(deviceId, data) {
   }
 
   if (rec.seat >= game.count) return;
+  // Any seated phone can freeze or release the table: once everyone is on the
+  // couch, a phone is the only control within reach.
+  if (data.t === 'pause') {
+    togglePause();
+    return;
+  }
   if (game.phase === 'over') {
     // The match is done, but the phones still decide what happens next.
     if (data.t === 'rematch') voteRematch(rec);
@@ -1247,6 +1357,9 @@ function resetVisual() {
 }
 
 function animateEvents(events) {
+  // Haptics go out before anything visual: a phone must feel the hit even if
+  // the board canvas is not ready or the move landed off-screen.
+  captureRumble(events);
   if (!board) return;
   const now = performance.now();
   let cursor = 0;
@@ -1293,7 +1406,6 @@ function animateEvents(events) {
   }
   if (events.some((ev) => ev.type === 'capture')) SFX.capture();
   if (events.some((ev) => ev.type === 'swap')) SFX.swap();
-  captureRumble(events);
 }
 
 // Each kill is felt on two phones: a celebratory double pulse for the marble
@@ -1810,21 +1922,28 @@ function drawSeatDecorations(now) {
     ctx.fillText(label, labelX, labelY);
     ctx.restore();
 
-    // Start spot: a large coloured pad with a halo and a launch ring.
+    // Start spot: an empty launch socket, never a filled disc. A solid pad read
+    // as a marble already out on the board before anyone had rolled a Get-Out.
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
     ctx.beginPath();
-    ctx.arc(start.x, start.y, holeR + 4, 0, TAU);
-    ctx.fillStyle = rgba(color, 0.34);
+    ctx.arc(start.x, start.y, holeR + 2, 0, TAU);
+    ctx.fillStyle = 'rgba(6,10,16,0.82)';
     ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = rgba(color, 1);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = rgba(color, 0.95);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(start.x, start.y, holeR + 13, 0, TAU);
+    ctx.arc(start.x, start.y, holeR + 11, 0, TAU);
+    ctx.setLineDash([5, 6]);
     ctx.lineWidth = 1.8;
-    ctx.strokeStyle = rgba(color, 0.5);
+    ctx.strokeStyle = rgba(color, 0.55);
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, holeR * 0.4, 0, TAU);
+    ctx.fillStyle = rgba(color, 0.3);
+    ctx.fill();
     ctx.restore();
 
     // A finished seat is never the one on turn, so the gold focus ring is only
@@ -1847,6 +1966,53 @@ function stackingOffset(list, index) {
   const angle = (TAU * index) / list.length - Math.PI / 2;
   const radius = board.holeRadius * (list.length <= 2 ? 0.55 : 0.8);
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+// The shuffle and deal at the head of a hand: one card back flies from the
+// centre plate to each base bay while the hand is announced.
+function drawDeal(now) {
+  if (!game || !game.dealing || !board) return;
+  const t = Math.max(0, Math.min(1, (now - dealStart) / DEAL_MS));
+
+  ctx.save();
+  game.players.forEach((player, i) => {
+    const step = Math.max(0, Math.min(1, (t - i * 0.055) / 0.6));
+    const e = step < 0.5 ? 2 * step * step : 1 - Math.pow(-2 * step + 2, 2) / 2;
+    const base = board.bases[player.seat].center;
+    const x = 500 + (base.x - 500) * e;
+    const y = 500 + (base.y - 500) * e - Math.sin(Math.PI * e) * 46;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(e * Math.PI * 0.5);
+    ctx.globalAlpha = 0.15 + 0.85 * Math.min(1, step * 4);
+    roundRect(ctx, -13, -18, 26, 36, 5);
+    ctx.fillStyle = '#f7f4ec';
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(8,12,18,0.55)';
+    ctx.stroke();
+    roundRect(ctx, -9, -14, 18, 28, 3);
+    ctx.fillStyle = rgba(colorOf(player.seat), 0.32);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // A quiet banner over the centre plate names the hand being dealt.
+  const width = 360;
+  roundRect(ctx, 500 - width / 2, 466, width, 68, 18);
+  ctx.fillStyle = 'rgba(6,10,16,0.88)';
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = 'rgba(255,210,87,0.65)';
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.font = '700 19px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#ffd257';
+  ctx.fillText('SHUFFLE & DEAL', 500, 496);
+  ctx.font = '400 13px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(180,198,220,0.9)';
+  ctx.fillText(`Hand ${game.handNumber} \u00b7 ${game.handSize} cards each`, 500, 518);
+  ctx.restore();
 }
 
 function drawMarbles(now) {
@@ -1916,6 +2082,18 @@ function drawMarbles(now) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = 'rgba(6,10,16,0.75)';
       ctx.stroke();
+      // A static number on every marble: M1..M4 read apart from across the
+      // room, and the number is the one the phone calls "Marble 1". The
+      // selection highlight below is unchanged.
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${Math.round(r * 1.06)}px Orbitron, "Trebuchet MS", sans-serif`;
+      ctx.lineWidth = Math.max(1.6, r * 0.24);
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.fillStyle = 'rgba(8,12,18,0.86)';
+      const label = String((marble.idx || 0) + 1);
+      ctx.strokeText(label, x, y + 0.5);
+      ctx.fillText(label, x, y + 0.5);
       if (isFocus) {
         ctx.globalAlpha = dim * (0.5 + 0.5 * pulse);
         ctx.beginPath();
@@ -2086,11 +2264,13 @@ function drawLobby(now) {
 }
 
 function frame(now) {
-  // The board freezes behind the victory screen; only the winning move's
-  // animation is still allowed to settle.
-  const at = game && game.phase === 'over' ? 0 : now;
+  clockNow = now;
+  // The board freezes behind the victory screen and while the table is paused;
+  // only the winning move's animation is still allowed to settle.
+  const paused = Boolean(game && game.paused);
+  const at = game && (game.phase === 'over' || paused) ? 0 : now;
   watchTurn(now);
-  applyTweens(now);
+  if (!paused) applyTweens(now);
 
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -2117,7 +2297,8 @@ function frame(now) {
       if (boardCanvas) ctx.drawImage(boardCanvas, 0, 0, 1000, 1000);
       drawSeatDecorations(at);
       drawMarbles(at);
-      drawTurnClock(at);
+      renderClock(now);
+      drawDeal(at);
       drawCaptureBlast(at);
     }
     ctx.restore();
@@ -2129,8 +2310,10 @@ function frame(now) {
 // ------------------------------------------------------------------ panel
 
 function updatePanel() {
+  renderPause();
   renderSeries();
   if (!game) {
+    clockEl.hidden = true;
     setRulesBrief(true);
     const live = liveSeats();
     const size = lobbyBoardSize();
@@ -2241,7 +2424,7 @@ function scheduleBots() {
     clearTimeout(botTimer);
     botTimer = null;
   }
-  if (!game || game.phase !== 'playing') return;
+  if (!game || game.phase !== 'playing' || game.paused || game.dealing) return;
   const rec = seats[game.turnSeat];
   if (!rec || !rec.bot) return;
   botTimer = setTimeout(botStep, 900);
@@ -2316,7 +2499,7 @@ function pickMove(seat) {
 
 function botStep() {
   botTimer = null;
-  if (!game || game.phase !== 'playing') return;
+  if (!game || game.phase !== 'playing' || game.paused || game.dealing) return;
   const rec = seats[game.turnSeat];
   if (!rec || !rec.bot) return;
   pickMove(game.turnSeat);

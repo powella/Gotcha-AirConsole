@@ -70,6 +70,90 @@ body {
   gap: 10px;
 }
 
+.brand-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* Pause shares the mute chip's shape so the two controls read as one pair. */
+.mute.pause .bar {
+  fill: currentColor;
+}
+
+.mute.pause .play {
+  display: none;
+  fill: currentColor;
+}
+
+.mute.pause[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: rgba(255, 210, 87, 0.7);
+  background: #1b1808;
+}
+
+.mute.pause[aria-pressed='true'] .bar {
+  display: none;
+}
+
+.mute.pause[aria-pressed='true'] .play {
+  display: inline;
+}
+
+.mute.pause:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* The countdown is a panel row now: the board keeps every pixel of itself. */
+.clock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 210, 87, 0.45);
+  background: linear-gradient(180deg, rgba(255, 210, 87, 0.12), rgba(255, 210, 87, 0.03));
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  color: var(--gold);
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+
+.clock::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.clock[hidden] {
+  display: none;
+}
+
+.clock.hurry {
+  color: #ff9b9b;
+  border-color: rgba(255, 93, 93, 0.85);
+  background: linear-gradient(180deg, rgba(255, 93, 93, 0.2), rgba(255, 93, 93, 0.05));
+  animation: clockHurry 0.9s ease-in-out infinite;
+}
+
+@keyframes clockHurry {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .brand-text {
   display: flex;
   flex-direction: column;
@@ -329,6 +413,59 @@ button.gold {
   color: var(--muted);
   line-height: 1.6;
   font-size: 14px;
+}
+
+/* ---------------------------------------------------------------- pause */
+
+#pause {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 7, 11, 0.62);
+  backdrop-filter: blur(6px);
+}
+
+#pause[hidden] {
+  display: none;
+}
+
+.pause-card {
+  background: rgba(12, 18, 27, 0.96);
+  border: 1px solid rgba(255, 210, 87, 0.5);
+  border-radius: 18px;
+  padding: 28px 36px 30px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.pause-kicker {
+  font-family: var(--display);
+  font-size: 10.5px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pause-card h2 {
+  margin: 6px 0 8px;
+  font-family: var(--display);
+  font-size: 42px;
+  letter-spacing: 0.22em;
+  color: var(--gold);
+  text-shadow: 0 0 26px rgba(255, 210, 87, 0.45);
+}
+
+.pause-card p {
+  margin: 0 0 18px;
+  max-width: 360px;
+  color: #c2d1e4;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.pause-card p b {
+  color: var(--gold);
 }
 
 /* Arcade display face for the brand, the turn ticker and the scoreboard. */
