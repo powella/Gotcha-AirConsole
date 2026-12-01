@@ -1,4 +1,4 @@
-// Shared configuration for the Gotcha board game.
+// Shared configuration for Gotcha! The Card & Marble Game.
 
 export const MARBLES = 4; // marbles per player
 export const HOME_HOLES = 4; // private home row holes, the 4th is the home gate

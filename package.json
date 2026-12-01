@@ -1,9 +1,10 @@
 {
-  "name": "gotcha-airconsole",
+  "name": "gotcha-the-card-and-marble-game",
+  "displayName": "Gotcha! The Card & Marble Game",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Gotcha - an AirConsole 4/6 player card-driven marble board game",
+  "description": "Gotcha! The Card & Marble Game - an AirConsole 4/6 player card-driven marble board game",
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",

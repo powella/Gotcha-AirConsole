@@ -108,7 +108,7 @@ async function connect() {
   airconsole.onMessage = (from, data) => {
     if (!data || typeof data !== 'object') return;
     if (data.t === 'notice') {
-      notice = { title: data.title || 'Gotcha', text: data.text || '' };
+      notice = { title: data.title || 'Gotcha!', text: data.text || '' };
       pub = null;
       lobby = null;
       you = null;
@@ -600,7 +600,10 @@ function helpHtml() {
   return (
     `<div class="help-sheet" role="dialog" aria-modal="true" aria-labelledby="help-title">` +
     `<div class="help-head">` +
+    `<div class="help-heading">` +
     `<div class="help-title" id="help-title">How to play</div>` +
+    `<div class="help-brand">Gotcha! The Card &amp; Marble Game</div>` +
+    `</div>` +
     `<button class="help-x" data-help-close aria-label="Close rules">&times;</button>` +
     `</div>` +
     `<div class="help-body">` +
@@ -680,7 +683,7 @@ function setHelp(open) {
 
 function renderNotice() {
   root.innerHTML =
-    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">Waiting for a seat</div></div>` +
+    `<div class="topbar"><div><div class="me">Gotcha!</div><div class="sub">Waiting for a seat</div></div>` +
     `<div class="badge">Wait</div></div>` +
     `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>`;
 }
@@ -738,7 +741,7 @@ function renderLobby() {
     .join('');
 
   root.innerHTML =
-    `<div class="topbar"><div><div class="me">Gotcha</div><div class="sub">${you.isMaster ? 'You are the master' : 'Lobby'}</div></div>` +
+    `<div class="topbar"><div><div class="me">Gotcha!</div><div class="sub">${you.isMaster ? 'You are the master' : 'Lobby'}</div></div>` +
     `<div class="badge ${you.ready ? 'turn' : ''}">${you.ready ? 'Ready' : 'Lobby'}</div></div>` +
     `<div class="lobby-board"><b>${board}-player board</b>` +
     `<span>${humans.length} phone${humans.length === 1 ? '' : 's'}` +

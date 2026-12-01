@@ -1,4 +1,5 @@
-// Card model for Gotcha: two standard 52 card decks plus four jokers.
+// Card model for Gotcha! The Card & Marble Game: two standard 52 card decks plus
+// four jokers.
 
 export const SUITS = ['S', 'H', 'D', 'C'];
 export const SUIT_SYMBOL = { S: '\u2660', H: '\u2665', D: '\u2666', C: '\u2663' };

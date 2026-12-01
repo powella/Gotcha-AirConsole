@@ -472,7 +472,7 @@ async function boot() {
   } else if (window.parent === window) {
     demoOverlay(
       'Run this screen in AirConsole',
-      'Gotcha is an AirConsole game: the phones join through the AirConsole app and the screen runs inside the simulator. You can preview the board with bot players instead.'
+      'Gotcha! The Card & Marble Game is an AirConsole game: the phones join through the AirConsole app and the screen runs inside the simulator. You can preview the board with bot players instead.'
     );
   } else {
     const ok = await loadSdk();
@@ -1523,9 +1523,9 @@ function drawCaptureBlast(now) {
       ctx.fillStyle = '#ffffff';
       ctx.shadowColor = blast.color;
       ctx.shadowBlur = 8 + 30 * env;
-      ctx.font = '700 22px Orbitron, "Trebuchet MS", sans-serif';
+      ctx.font = '700 24px Orbitron, "Trebuchet MS", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('GOTCHA', 0, 8);
+      ctx.fillText('GOTCHA!', 0, -5);
       ctx.shadowBlur = 0;
       ctx.restore();
     }
@@ -1666,14 +1666,21 @@ function renderStatic() {
   c.stroke();
 
   // The centre plate sits at a deliberate angle so it never lines up with the
-  // rigid quadrant axes of the track.
+  // rigid quadrant axes of the track. It carries the wordmark: the name on one
+  // line and its subtitle centred directly beneath, both inside the 84 unit
+  // plate so neither can reach the tracks, the gate halos or the safe rows.
+  // The subtitle is 39% of the wordmark's size, which keeps it clearly a
+  // subtitle at TV distance.
   c.save();
   c.translate(500, 500);
   c.rotate((-20 * Math.PI) / 180);
-  c.fillStyle = 'rgba(255,210,87,0.4)';
-  c.font = '700 22px Orbitron, "Trebuchet MS", sans-serif';
   c.textAlign = 'center';
-  c.fillText('GOTCHA', 0, 8);
+  c.fillStyle = 'rgba(255,210,87,0.4)';
+  c.font = '700 24px Orbitron, "Trebuchet MS", sans-serif';
+  c.fillText('GOTCHA!', 0, -5);
+  c.fillStyle = 'rgba(255,210,87,0.36)';
+  c.font = '600 9.5px Orbitron, "Trebuchet MS", sans-serif';
+  c.fillText('THE CARD & MARBLE GAME', 0, 13);
   c.restore();
 }
 
@@ -2177,10 +2184,10 @@ function drawLobby(now) {
 
   ctx.fillStyle = 'rgba(255,210,87,0.97)';
   ctx.font = '700 74px Orbitron, "Trebuchet MS", sans-serif';
-  ctx.fillText('GOTCHA', 500, 238);
-  ctx.font = '600 18px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillText('GOTCHA!', 500, 238);
+  ctx.font = '600 20px Orbitron, "Trebuchet MS", sans-serif';
   ctx.fillStyle = 'rgba(150,175,205,0.85)';
-  ctx.fillText('MARBLE BOARD GAME  \u00b7  4 OR 6 PLAYERS', 500, 274);
+  ctx.fillText('THE CARD & MARBLE GAME  \u00b7  4 OR 6 PLAYERS', 500, 274);
 
   ctx.font = '700 27px Orbitron, "Trebuchet MS", sans-serif';
   ctx.fillStyle = '#e7eef9';
