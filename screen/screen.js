@@ -256,6 +256,26 @@ const wakeTimer = setInterval(() => {
 // tone(), so muting covers every cue at the source rather than at each call site.
 let muted = false;
 
+// The room's mix, set from the master's phone: music and cues have their own
+// fader, and the music can be switched off without silencing the cues.
+const audioMix = { music: 100, sfx: 100, musicOn: true };
+let sfxBus = null;
+
+function audioPayload() {
+  return { music: audioMix.music, sfx: audioMix.sfx, musicOn: audioMix.musicOn };
+}
+
+// The cues share one fader between them, so a phone can quiet the table without
+// touching the music, and muting still wins over both.
+function sfxOut(ac) {
+  if (!sfxBus) {
+    sfxBus = ac.createGain();
+    sfxBus.gain.value = audioMix.sfx / 100;
+    sfxBus.connect(ac.destination);
+  }
+  return sfxBus;
+}
+
 // `resume` is passed only by the controls: startup must not build an AudioContext,
 // because a page that has merely loaded has had no gesture to start one with.
 function setMuted(next, resume = false) {
@@ -272,6 +292,23 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'm' || event.key === 'M') setMuted(!muted, true);
 });
 setMuted(false);
+
+// A mix change arrives from the master's phone and is applied to the nodes that
+// already exist; anything not built yet picks the value up when it is created.
+function setAudioMix(next) {
+  const level = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : fallback;
+  };
+  audioMix.music = level(next.music, audioMix.music);
+  audioMix.sfx = level(next.sfx, audioMix.sfx);
+  if (typeof next.musicOn === 'boolean') audioMix.musicOn = next.musicOn;
+  if (sfxBus) sfxBus.gain.setTargetAtTime(audioMix.sfx / 100, audio ? audio.currentTime : 0, 0.05);
+  if (music.bus && audio && audio.state === 'running') {
+    music.bus.gain.cancelScheduledValues(audio.currentTime);
+    music.bus.gain.setTargetAtTime(musicTarget(), audio.currentTime, 0.08);
+  }
+}
 
 // ------------------------------------------------------------------ pause
 
@@ -350,7 +387,7 @@ function finishDealNow() {
 }
 
 function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {}) {
-  if (muted) return;
+  if (muted || audioMix.sfx <= 0) return;
   const ac = audioCtx();
   if (!ac) return;
   const at = ac.currentTime + delay;
@@ -362,7 +399,7 @@ function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {})
   amp.gain.setValueAtTime(0.0001, at);
   amp.gain.exponentialRampToValueAtTime(gain, at + 0.015);
   amp.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  osc.connect(amp).connect(ac.destination);
+  osc.connect(amp).connect(sfxOut(ac));
   osc.start(at);
   osc.stop(at + dur + 0.03);
 }
@@ -422,6 +459,12 @@ const MUSIC_MOTIF = [7, 10, 12, 10, 7, 5, 3, 5];
 
 const music = { mode: '', bus: null, duck: null, timer: 0, chord: 0, beat: 0, nextAt: 0 };
 let musicCheckedAt = 0;
+
+// The fader is a share of the bed's own level, so 100% is the quiet mix the
+// board was tuned around rather than something that drowns the cues.
+function musicTarget() {
+  return audioMix.musicOn ? Math.max(0.0001, MUSIC_LEVEL * (audioMix.music / 100)) : 0.0001;
+}
 
 function musicNodes(ac) {
   if (music.bus) return;
@@ -501,7 +544,7 @@ function startMusic(mode) {
   music.nextAt = 0;
   music.bus.gain.cancelScheduledValues(ac.currentTime);
   music.bus.gain.setValueAtTime(Math.max(0.0001, music.bus.gain.value), ac.currentTime);
-  music.bus.gain.exponentialRampToValueAtTime(MUSIC_LEVEL, ac.currentTime + 2.4);
+  music.bus.gain.exponentialRampToValueAtTime(Math.max(0.0002, musicTarget()), ac.currentTime + 2.4);
   if (!music.timer) music.timer = setInterval(musicSchedule, 120);
   musicSchedule();
 }
@@ -532,7 +575,7 @@ function updateMusic() {
   const now = performance.now();
   if (now - musicCheckedAt < 250) return;
   musicCheckedAt = now;
-  if (muted || document.hidden) {
+  if (muted || !audioMix.musicOn || document.hidden) {
     stopMusic();
     return;
   }
@@ -930,6 +973,7 @@ function lobbyPayload() {
     boardSize: size,
     bots: Math.max(0, size - live.length),
     masterSeat: master,
+    audio: audioPayload(),
     humans: live.map((rec) => ({
       seat: rec.seat,
       name: rec.name,
@@ -1331,11 +1375,10 @@ function sendStateTo(deviceId) {
   if (!game || !airconsole) return;
   const rec = seats.find((s) => s.deviceId === deviceId);
   if (!rec || rec.seat >= game.count) return;
-  airconsole.message(deviceId, {
-    t: 'state',
-    pub: publicView(game),
-    you: personalView(game, rec.seat),
-  });
+  const you = personalView(game, rec.seat);
+  you.isMaster = rec.seat === masterSeat();
+  you.audio = audioPayload();
+  airconsole.message(deviceId, { t: 'state', pub: publicView(game), you });
 }
 
 // The lobby is its own little state, so a phone never has to pretend a match
@@ -1384,6 +1427,10 @@ function sendAll() {
         master: over && rec.seat === masterSeat(),
       };
       you.series = seriesFor(game.players[rec.seat].team);
+      // The master's phone owns the room's volume, so every phone is told who
+      // that is and what the mix currently is.
+      you.isMaster = rec.seat === masterSeat();
+      you.audio = audioPayload();
       airconsole.message(rec.deviceId, { t: 'state', pub, you });
     }
   } else if (!game) {
@@ -1451,6 +1498,15 @@ function handleMessage(deviceId, data) {
     return;
   }
   if (!rec || rec.bot) return;
+
+  // The room's volume belongs to the master's phone alone; a stray message from
+  // any other seat is ignored rather than fought over.
+  if (data.t === 'audio') {
+    if (rec.seat !== masterSeat()) return;
+    setAudioMix(data);
+    sendAll();
+    return;
+  }
 
   if (!game) {
     if (data.t === 'ready') {

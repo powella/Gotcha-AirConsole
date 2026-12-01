@@ -29,6 +29,8 @@ let swapMine = null;
 // Shown when the table is full and this phone is waiting for the next match.
 let notice = null;
 let wasTurn = false;
+// The room's mix, mirrored from the screen. Only the master's phone edits it.
+let audio = { music: 100, sfx: 100, musicOn: true };
 let toastTimer = null;
 
 // ------------------------------------------------------------------ messaging
@@ -132,6 +134,7 @@ async function connect() {
       lobby = data.lobby;
       pub = null;
       you = data.you;
+      if (data.lobby.audio) audio = data.lobby.audio;
       notice = null;
       wasTurn = false;
       sel = { cardIdx: null, cardId: null, key: null };
@@ -143,6 +146,7 @@ async function connect() {
         helloTimer = null;
       }
       render();
+      refreshSound();
       return;
     }
     if (data.t === 'state') {
@@ -150,6 +154,7 @@ async function connect() {
       notice = null;
       pub = data.pub;
       you = data.you;
+      if (data.you.audio) audio = data.you.audio;
       if (helloTimer) {
         clearInterval(helloTimer);
         helloTimer = null;
@@ -159,6 +164,7 @@ async function connect() {
       wasTurn = myTurn;
       reconcile();
       render();
+      refreshSound();
     } else if (data.t === 'error') {
       showError(data.msg);
     }
@@ -267,6 +273,12 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+// Only the master's phone carries the room's volume controls.
+function soundButton() {
+  if (!you || !you.isMaster) return '';
+  return '<button class="help-btn sound-btn" data-act="sound" aria-label="Sound settings">\u266a</button>';
+}
+
 function topbar(badge, isTurn) {
   if (!you) return '';
   const partner =
@@ -278,6 +290,7 @@ function topbar(badge, isTurn) {
     `<span class="chip" style="width:12px;height:12px;border-radius:50%;background:${colorOf(you.seat)}"></span>` +
     `<div><div class="me">${escapeHtml(you.name)}</div>${partner}</div>` +
     `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
+    soundButton() +
     `<button class="help-btn pause-btn" data-act="pause" aria-label="${
       pub && pub.paused ? 'Resume the match' : 'Pause the match'
     }">${pub && pub.paused ? '\u25B6' : 'II'}</button>` +
@@ -681,6 +694,89 @@ function setHelp(open) {
   helpSheet().hidden = !open;
 }
 
+// ---------------------------------------------------------------- sound sheet
+
+// The master's phone sets the room's mix. The sheet lives outside #root like the
+// rulebook, so a state push cannot close it halfway through an adjustment.
+let soundEl = null;
+
+function mixRow(label, key, value) {
+  return (
+    `<div class="sound-row"><span class="sound-label">${label}</span>` +
+    `<span class="sound-step">` +
+    `<button data-act="mix-down" data-key="${key}" aria-label="Turn ${label.toLowerCase()} down">&minus;</button>` +
+    `<b>${value}%</b>` +
+    `<button data-act="mix-up" data-key="${key}" aria-label="Turn ${label.toLowerCase()} up">+</button>` +
+    `</span></div>`
+  );
+}
+
+function soundHtml() {
+  return (
+    `<div class="help-sheet sound-sheet" role="dialog" aria-modal="true" aria-labelledby="sound-title">` +
+    `<div class="help-head"><div class="help-heading">` +
+    `<div class="help-title" id="sound-title">Sound</div>` +
+    `<div class="help-brand">Set from the master's phone</div>` +
+    `</div><button class="help-x" data-sound-close aria-label="Close sound">&times;</button></div>` +
+    `<div class="help-body">` +
+    mixRow('Music', 'music', audio.music) +
+    mixRow('Effects', 'sfx', audio.sfx) +
+    `<div class="sound-row"><span class="sound-label">Music bed</span>` +
+    `<button class="sound-toggle ${audio.musicOn ? 'on' : ''}" data-act="music-toggle">` +
+    `${audio.musicOn ? 'On' : 'Off'}</button></div>` +
+    `<p class="help-note">Turning the music off leaves every cue on. The volume is for the whole room.</p>` +
+    `</div></div>`
+  );
+}
+
+function paintSound() {
+  if (soundEl) soundEl.innerHTML = soundHtml();
+}
+
+// A state push carries a mix that may have been changed elsewhere, so an open
+// sheet is repainted rather than left showing stale levels. A phone that has
+// lost the master seat (its owner went quiet and another phone took over) puts
+// the sheet away instead of offering controls the screen would refuse.
+function refreshSound() {
+  if (!soundEl || soundEl.hidden) return;
+  if (!you || !you.isMaster) {
+    soundEl.hidden = true;
+    return;
+  }
+  paintSound();
+}
+
+function openSound() {
+  if (!soundEl) {
+    soundEl = document.createElement('div');
+    soundEl.className = 'help';
+    soundEl.hidden = true;
+    soundEl.addEventListener('click', (event) => {
+      if (event.target === soundEl || event.target.closest('[data-sound-close]')) {
+        soundEl.hidden = true;
+        return;
+      }
+      const target = event.target.closest('[data-act]');
+      if (!target) return;
+      const act = target.getAttribute('data-act');
+      const key = target.getAttribute('data-key');
+      if (act === 'mix-up' || act === 'mix-down') {
+        if (key !== 'music' && key !== 'sfx') return;
+        audio[key] = Math.max(0, Math.min(100, audio[key] + (act === 'mix-up' ? 10 : -10)));
+      } else if (act === 'music-toggle') {
+        audio.musicOn = !audio.musicOn;
+      } else {
+        return;
+      }
+      paintSound();
+      send({ t: 'audio', music: audio.music, sfx: audio.sfx, musicOn: audio.musicOn });
+    });
+    document.body.appendChild(soundEl);
+  }
+  paintSound();
+  soundEl.hidden = false;
+}
+
 function renderNotice() {
   root.innerHTML =
     `<div class="topbar"><div><div class="me">Gotcha!</div><div class="sub">Waiting for a seat</div></div>` +
@@ -742,7 +838,9 @@ function renderLobby() {
 
   root.innerHTML =
     `<div class="topbar"><div><div class="me">Gotcha!</div><div class="sub">${you.isMaster ? 'You are the master' : 'Lobby'}</div></div>` +
-    `<div class="badge ${you.ready ? 'turn' : ''}">${you.ready ? 'Ready' : 'Lobby'}</div></div>` +
+    `<div class="badge ${you.ready ? 'turn' : ''}">${you.ready ? 'Ready' : 'Lobby'}</div>` +
+    soundButton() +
+    `</div>` +
     `<div class="lobby-board"><b>${board}-player board</b>` +
     `<span>${humans.length} phone${humans.length === 1 ? '' : 's'}` +
     (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
@@ -858,6 +956,11 @@ root.addEventListener('click', (event) => {
   // close if a notice arrives and clears the player state underneath it.
   if (act === 'help') {
     setHelp(true);
+    return;
+  }
+
+  if (act === 'sound') {
+    openSound();
     return;
   }
 
@@ -1040,7 +1143,9 @@ window.addEventListener('resize', () => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') setHelp(false);
+  if (event.key !== 'Escape') return;
+  setHelp(false);
+  if (soundEl) soundEl.hidden = true;
 });
 
 connect();

@@ -221,6 +221,43 @@
             ),
           started ? `${outAtStart} out, ${based} in base` : 'no board'
         );
+
+        // Device 11 connected first, so its phone is the master. The room's
+        // volume is that phone's to set and nobody else's.
+        const masterOf = (id) => {
+          const s = lastState(w, id);
+          return Boolean(s && s.data.you && s.data.you.isMaster);
+        };
+        log(
+          'the first phone to arrive is the master',
+          masterOf(11) && !masterOf(12),
+          'device 11 master: ' + masterOf(11) + ', device 12 master: ' + masterOf(12)
+        );
+
+        w.__fire.message(11, { t: 'audio', music: 30, sfx: 70, musicOn: false });
+        const mixed = await waitFor(() => {
+          const s = lastState(w, 12);
+          const a = s && s.data.you && s.data.you.audio;
+          return a && a.music === 30 && a.sfx === 70 && a.musicOn === false ? a : null;
+        }, 1500);
+        log(
+          'the master sets the room mix and every phone is told',
+          Boolean(mixed),
+          mixed ? JSON.stringify(mixed) : 'no updated mix'
+        );
+
+        w.__fire.message(12, { t: 'audio', music: 90, sfx: 90, musicOn: true });
+        await sleep(300);
+        const strayState = lastState(w, 12);
+        const strayMix = strayState && strayState.data.you && strayState.data.you.audio;
+        log(
+          'a phone that is not the master cannot change the mix',
+          Boolean(strayMix) && strayMix.music === 30 && strayMix.musicOn === false,
+          strayMix ? JSON.stringify(strayMix) : 'no mix'
+        );
+        // Leave the room back on its default mix for the tests that follow.
+        w.__fire.message(11, { t: 'audio', music: 100, sfx: 100, musicOn: true });
+
         log(
           'each hand opens with a shuffle and deal phase',
           Boolean(started && started.data.pub.dealing === true),
@@ -1023,6 +1060,67 @@
           'a paused table reaches the phone and can be resumed from it',
           Boolean(pausedView) && Boolean(resumeSend),
           resumeSend ? JSON.stringify(resumeSend.data) : 'no pause message sent'
+        );
+
+        // The volume sheet belongs to the master's phone alone.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, paused: false, turnSeat: 1 },
+          you: { ...assistState.you, needAssistChoice: false, isMaster: true, audio: { music: 100, sfx: 100, musicOn: true } },
+        });
+        const soundBtn = await waitFor(() => w.document.querySelector('[data-act="sound"]'), 1200);
+        log(
+          'the master phone carries the room volume controls',
+          Boolean(soundBtn),
+          soundBtn ? 'sound button in the topbar' : 'no sound button'
+        );
+
+        w.__fire.clear();
+        if (soundBtn) soundBtn.click();
+        const sheet = await waitFor(() => {
+          const el = w.document.querySelector('.sound-sheet');
+          const layer = el && el.closest('.help');
+          return el && layer && !layer.hidden ? el : null;
+        }, 1200);
+        log(
+          'the master opens a music and effects sheet',
+          Boolean(sheet) && Boolean(sheet.querySelector('[data-act="music-toggle"]')),
+          sheet ? sheet.innerText.replace(/\s+/g, ' ').trim() : 'no sheet'
+        );
+
+        w.__fire.clear();
+        const down = sheet && sheet.querySelector('[data-act="mix-down"][data-key="music"]');
+        if (down) down.click();
+        const mix = await waitFor(() => sentOf('audio').slice(-1)[0], 1000);
+        log(
+          'turning the music down sends the new level to the screen',
+          Boolean(mix) && mix.data.music === 90 && mix.data.sfx === 100 && mix.data.musicOn === true,
+          mix ? JSON.stringify(mix.data) : 'nothing sent'
+        );
+
+        w.__fire.clear();
+        const toggle = w.document.querySelector('[data-act="music-toggle"]');
+        if (toggle) toggle.click();
+        const quiet = await waitFor(() => sentOf('audio').find((m) => m.data.musicOn === false), 1200);
+        log(
+          'the master can switch the music bed off',
+          Boolean(quiet),
+          quiet ? JSON.stringify(quiet.data) : 'nothing sent'
+        );
+
+        // A phone that is not the master keeps hands off: no button, and any
+        // sheet left open is taken away when the master seat moves.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, paused: false, turnSeat: 1 },
+          you: { ...assistState.you, needAssistChoice: false, isMaster: false },
+        });
+        await sleep(200);
+        const stillOpen = w.document.querySelector('.sound-sheet');
+        log(
+          'only the master sees the sound controls',
+          !w.document.querySelector('[data-act="sound"]') && !stillOpen,
+          w.document.querySelector('[data-act="sound"]') ? 'button still there' : 'button and sheet gone'
         );
 
         // A seven lists only marbles already in play: base and gate marbles are
