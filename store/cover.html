@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gotcha! cover</title>
+<style>
+  @font-face {
+    font-family: 'Orbitron';
+    src: url('../fonts/orbitron-latin.woff2') format('woff2');
+    font-weight: 400 900;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1024px; height: 1024px; overflow: hidden; }
+  body {
+    background: #05080e;
+    font-family: 'Orbitron', 'Trebuchet MS', sans-serif;
+    color: #e8eef8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 78px 0 70px;
+    position: relative;
+  }
+  .art {
+    position: absolute;
+    inset: 0;
+    background: url('cover-bg.jpg') center 60% / 100% no-repeat;
+    filter: saturate(1.05) contrast(1.05);
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgba(4, 7, 13, 0.97) 0%, rgba(4, 7, 13, 0.8) 24%, rgba(4, 7, 13, 0.28) 44%, rgba(4, 7, 13, 0.2) 62%, rgba(4, 7, 13, 0.8) 86%, rgba(4, 7, 13, 0.97) 100%),
+      radial-gradient(90% 70% at 50% 50%, transparent 40%, rgba(4, 7, 13, 0.65) 100%);
+  }
+  .wordmark, .foot { position: relative; text-align: center; }
+  .wordmark h1 {
+    margin: 0;
+    font-size: 138px;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    font-style: italic;
+    color: #ffd257;
+    text-shadow: 0 0 30px rgba(255, 170, 40, 0.55), 0 6px 40px rgba(0, 0, 0, 0.85);
+  }
+  .wordmark p {
+    margin: 12px 0 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.34em;
+    color: #b9c9dd;
+    text-transform: uppercase;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
+  }
+  .foot {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.26em;
+    color: #a8bcd2;
+    text-transform: uppercase;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.95);
+  }
+  .foot b { color: #ffd257; }
+</style>
+</head>
+<body>
+  <div class="art"></div>
+  <div class="scrim"></div>
+
+  <div class="wordmark">
+    <h1>GOTCHA!</h1>
+    <p>The Card &amp; Marble Game</p>
+  </div>
+
+  <div class="foot">4&ndash;6 phones &nbsp;&middot;&nbsp; <b>Land on a rival &mdash; Gotcha!</b></div>
+</body>
+</html>
