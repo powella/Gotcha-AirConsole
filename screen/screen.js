@@ -393,6 +393,161 @@ function tableSounds() {
   lastPhase = game.phase;
 }
 
+// ------------------------------------------------------------------ music
+
+// A quiet bed under the table, built from the same oscillators as the cues: no
+// audio files to download on a TV and nothing to license. Two moods share one
+// progression - a slow pad while the room is joining, then the same chords with
+// a walked bass and a pentatonic figure once a hand is being played - so going
+// from lobby to match changes the pace, not the tune. Pausing ducks the bed
+// rather than cutting it, because a hard silence reads as a fault.
+//
+// Notes are queued a little ahead of the audio clock from a short timer: timing
+// from timers alone drifts as soon as the page is busy painting the board.
+// The bed has its own gain and filter, so the cues stay on top and crisp.
+
+const MUSIC_LEVEL = 0.5;
+const MUSIC_DUCKED = 0.3;
+const MUSIC_BPM = { lobby: 62, match: 84 };
+// A minor, F, C, G, as semitones above A2: low enough to sit under the board.
+const MUSIC_CHORDS = [
+  [0, 3, 7],
+  [-4, 0, 3],
+  [3, 7, 10],
+  [-2, 2, 5],
+];
+// A minor pentatonic run for the match figure, in semitones above A4.
+const MUSIC_MOTIF = [7, 10, 12, 10, 7, 5, 3, 5];
+
+const music = { mode: '', bus: null, duck: null, timer: 0, chord: 0, beat: 0, nextAt: 0 };
+let musicCheckedAt = 0;
+
+function musicNodes(ac) {
+  if (music.bus) return;
+  const bus = ac.createGain();
+  const duck = ac.createGain();
+  const filter = ac.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 2400;
+  bus.gain.value = 0.0001;
+  duck.gain.value = 1;
+  bus.connect(filter).connect(duck).connect(ac.destination);
+  music.bus = bus;
+  music.duck = duck;
+}
+
+function musicNote(ac, freq, at, dur, { type = 'sine', gain = 0.03, attack = 0.02, detune = 0 } = {}) {
+  const osc = ac.createOscillator();
+  const amp = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, at);
+  if (detune) osc.detune.setValueAtTime(detune, at);
+  amp.gain.setValueAtTime(0.0001, at);
+  amp.gain.exponentialRampToValueAtTime(gain, at + attack);
+  amp.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  osc.connect(amp).connect(music.bus);
+  osc.start(at);
+  osc.stop(at + dur + 0.05);
+}
+
+function musicBar(ac, mode, at, barDur, beatDur) {
+  const chord = MUSIC_CHORDS[music.chord % MUSIC_CHORDS.length];
+  const pad = mode === 'match' ? 0.019 : 0.026;
+  for (const semi of chord) {
+    const freq = 110 * Math.pow(2, semi / 12);
+    musicNote(ac, freq, at, barDur + 0.9, { type: 'triangle', gain: pad, attack: 1.1 });
+    musicNote(ac, freq * 2, at, barDur + 0.9, { type: 'sine', gain: pad * 0.55, attack: 1.4, detune: 6 });
+  }
+  for (let b = 0; b < 4; b += 1) {
+    const t = at + b * beatDur;
+    if (mode === 'match') {
+      // Beat one and three only: a heartbeat, not a drum kit.
+      if (b === 0 || b === 2) {
+        musicNote(ac, 110 * Math.pow(2, chord[0] / 12), t, beatDur * 1.4, { type: 'triangle', gain: 0.042, attack: 0.012 });
+      }
+      const semi = MUSIC_MOTIF[(music.beat + b) % MUSIC_MOTIF.length];
+      musicNote(ac, 440 * Math.pow(2, semi / 12), t, beatDur * 1.6, { type: 'sine', gain: 0.022, attack: 0.03 });
+    } else if (b === 0 || b === 2) {
+      const semi = chord[b === 0 ? 1 : 2] + 12;
+      musicNote(ac, 440 * Math.pow(2, semi / 12), t, beatDur * 2.2, { type: 'sine', gain: 0.02, attack: 0.06 });
+    }
+  }
+  music.chord += 1;
+  music.beat += 4;
+}
+
+function musicSchedule() {
+  const ac = audioCtx();
+  if (!ac || !music.mode) return;
+  const beatDur = 60 / (MUSIC_BPM[music.mode] || MUSIC_BPM.lobby);
+  const barDur = beatDur * 4;
+  // A context that fell asleep mid-bar (a hidden tab, a suspended device) must
+  // not dump every bar it missed into the speakers at once.
+  if (!music.nextAt || music.nextAt < ac.currentTime - 1) music.nextAt = ac.currentTime + 0.15;
+  while (music.nextAt < ac.currentTime + 0.6) {
+    musicBar(ac, music.mode, music.nextAt, barDur, beatDur);
+    music.nextAt += barDur;
+  }
+}
+
+function startMusic(mode) {
+  const ac = audioCtx();
+  if (!ac || !mode) return;
+  musicNodes(ac);
+  music.mode = mode;
+  music.chord = 0;
+  music.beat = 0;
+  music.nextAt = 0;
+  music.bus.gain.cancelScheduledValues(ac.currentTime);
+  music.bus.gain.setValueAtTime(Math.max(0.0001, music.bus.gain.value), ac.currentTime);
+  music.bus.gain.exponentialRampToValueAtTime(MUSIC_LEVEL, ac.currentTime + 2.4);
+  if (!music.timer) music.timer = setInterval(musicSchedule, 120);
+  musicSchedule();
+}
+
+function stopMusic() {
+  if (music.timer) {
+    clearInterval(music.timer);
+    music.timer = 0;
+  }
+  music.mode = '';
+  music.nextAt = 0;
+  if (music.bus && audio && audio.state === 'running') {
+    music.bus.gain.cancelScheduledValues(audio.currentTime);
+    music.bus.gain.setValueAtTime(Math.max(0.0001, music.bus.gain.value), audio.currentTime);
+    music.bus.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.8);
+  }
+}
+
+function duckMusic(quiet) {
+  if (!music.duck || !audio || audio.state !== 'running') return;
+  music.duck.gain.setTargetAtTime(quiet ? MUSIC_DUCKED : 1, audio.currentTime, 0.25);
+}
+
+// The mode is derived from the table on every frame rather than pushed from each
+// transition: a pause, a rematch or a seat filling up then needs no hook, and the
+// bed can never disagree with what the board is showing.
+function updateMusic() {
+  const now = performance.now();
+  if (now - musicCheckedAt < 250) return;
+  musicCheckedAt = now;
+  if (muted || document.hidden) {
+    stopMusic();
+    return;
+  }
+  const mode = game && (game.phase === 'playing' || game.phase === 'dealing') ? 'match' : 'lobby';
+  if (!music.mode) {
+    startMusic(mode);
+  } else if (music.mode !== mode) {
+    // Same chords, new pace: the bar already sounding is left to finish.
+    music.mode = mode;
+    music.chord = 0;
+    music.beat = 0;
+    music.nextAt = 0;
+  }
+  duckMusic(Boolean(game && game.paused));
+}
+
 // ------------------------------------------------------------------ turn clock
 
 function syncTurnClock(now) {
@@ -2345,6 +2500,7 @@ function drawLobby(now) {
 
 function frame(now) {
   clockNow = now;
+  updateMusic();
   // The board freezes behind the victory screen and while the table is paused;
   // only the winning move's animation is still allowed to settle.
   const paused = Boolean(game && game.paused);
