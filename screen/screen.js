@@ -793,6 +793,7 @@ function startMatch(live, count) {
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
   resetVisual();
+  launchOpeningMarbles();
   overlay.hidden = true;
   openRules(false);
   hideVictory(false);
@@ -1354,6 +1355,29 @@ function resetVisual() {
       visual[marble.id] = positionOf(board, player.seat, marble.idx, marble.zone, marble.p);
     }
   }
+}
+
+// A new match parks each seat's first marble on its start spot. Send it there
+// from the base bay once the cards have landed, so the table watches the
+// marble come out instead of finding it already sitting on the socket.
+function launchOpeningMarbles() {
+  if (!game || !board) return;
+  const now = performance.now();
+  game.players.forEach((player, i) => {
+    const launch = player.marbles[0];
+    if (!launch || launch.zone !== 'track' || launch.p !== 0) return;
+    const from = positionOf(board, player.seat, launch.idx, 'base', -1);
+    const to = positionOf(board, player.seat, launch.idx, launch.zone, launch.p);
+    visual[launch.id] = { x: from.x, y: from.y };
+    tweens.push({
+      id: launch.id,
+      from,
+      to,
+      start: now + DEAL_MS + 40 + i * 80,
+      dur: 420,
+      hop: true,
+    });
+  });
 }
 
 function animateEvents(events) {
