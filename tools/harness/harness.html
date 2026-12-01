@@ -1116,11 +1116,15 @@
           you: { ...assistState.you, needAssistChoice: false, isMaster: false },
         });
         await sleep(200);
-        const stillOpen = w.document.querySelector('.sound-sheet');
+        // The sheet element is kept for the next open; what matters is that it
+        // is off screen along with the button.
+        const sheetLayer = w.document.querySelector('.sound-sheet');
+        const stillOpen = Boolean(sheetLayer && sheetLayer.closest('.help') && !sheetLayer.closest('.help').hidden);
         log(
           'only the master sees the sound controls',
           !w.document.querySelector('[data-act="sound"]') && !stillOpen,
-          w.document.querySelector('[data-act="sound"]') ? 'button still there' : 'button and sheet gone'
+          (w.document.querySelector('[data-act="sound"]') ? 'button still there' : 'button gone') +
+            ', ' + (stillOpen ? 'sheet still open' : 'sheet closed')
         );
 
         // A seven lists only marbles already in play: base and gate marbles are
