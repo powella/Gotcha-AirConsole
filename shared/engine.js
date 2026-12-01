@@ -41,6 +41,14 @@ export function createGame(count, names) {
     });
   }
 
+  // Every seat opens with its launch marble already on its start spot, so the
+  // first hand has something to move instead of waiting on a Get-Out.
+  for (const player of players) {
+    const launch = player.marbles[0];
+    launch.zone = 'track';
+    launch.p = 0;
+  }
+
   const g = {
     count,
     trackLength,
@@ -68,6 +76,7 @@ export function createGame(count, names) {
     splitAlloc: {},
   };
 
+  logEvent(g, 'Each seat opens with one marble already on its start spot.');
   dealHand(g);
   return g;
 }

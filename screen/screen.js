@@ -1922,8 +1922,9 @@ function drawSeatDecorations(now) {
     ctx.fillText(label, labelX, labelY);
     ctx.restore();
 
-    // Start spot: an empty launch socket, never a filled disc. A solid pad read
-    // as a marble already out on the board before anyone had rolled a Get-Out.
+    // Start spot: a hollow launch socket, never a filled disc. It reads as the
+    // berth the launch marble sits in at the deal and leaves from on its turn,
+    // where a solid pad looked like a second marble on the board.
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
     ctx.beginPath();

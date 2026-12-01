@@ -207,14 +207,19 @@
           started && started.data.pub.count === 4,
           started ? 'seats ' + started.data.pub.players.map((p) => p.name).join(', ') : 'no playing state'
         );
-        const startZones = started ? [...new Set(started.data.pub.marbles.flat().map((m) => m.zone))] : [];
+        const startMarbles = started ? started.data.pub.marbles.flat() : [];
+        const outAtStart = startMarbles.filter((m) => m.zone === 'track').length;
+        const based = startMarbles.filter((m) => m.zone === 'base').length;
         log(
-          'a new match starts with every marble in its base',
+          'a new match opens with one marble out per seat',
           Boolean(started) &&
-            started.data.pub.marbles.flat().length === 16 &&
-            startZones.length === 1 &&
-            startZones[0] === 'base',
-          started ? startZones.join(', ') || 'no marbles' : 'no board'
+            startMarbles.length === 16 &&
+            outAtStart === 4 &&
+            based === 12 &&
+            started.data.pub.marbles.every(
+              (list) => list[0] && list[0].zone === 'track' && list[0].p === 0
+            ),
+          started ? `${outAtStart} out, ${based} in base` : 'no board'
         );
         log(
           'each hand opens with a shuffle and deal phase',

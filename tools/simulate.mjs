@@ -145,13 +145,19 @@ for (const [label, rows, count, nickname, expected] of reclaimCases) {
 }
 console.log('seat reclaim  :', reclaimCases.length, 'cases passed');
 
-// A fresh match puts every marble in its base, and a 7 never targets a marble
-// that is out of play: base and gate marbles are not steps to spend.
+// A fresh match opens with one launch marble already out on each start spot and
+// the other three in base, and a 7 never targets a marble that is out of play.
 const fresh = createGame(4, ['A', 'B', 'C', 'D']);
 if (fresh.dealing !== true) throw new Error('a new match does not open with a shuffle and deal');
 finishDealing(fresh);
-const parked = fresh.players.flatMap((p) => p.marbles).filter((m) => m.zone !== 'base');
-if (parked.length !== 0) throw new Error(`${parked.length} marbles start outside base`);
+for (const player of fresh.players) {
+  const launch = player.marbles.filter((m) => m.zone === 'track');
+  if (launch.length !== 1 || launch[0].idx !== 0 || launch[0].p !== 0) {
+    throw new Error(`seat ${player.seat} did not open with its launch marble on the start spot`);
+  }
+  const inBase = player.marbles.filter((m) => m.zone === 'base').length;
+  if (inBase !== 3) throw new Error(`seat ${player.seat} opens with ${inBase} marbles in base`);
+}
 
 fresh.hands[0] = [{ id: 'X7', rank: '7', suit: 'S' }];
 fresh.turnSeat = 0;

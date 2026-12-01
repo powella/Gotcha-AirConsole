@@ -632,6 +632,7 @@ function helpHtml() {
     `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
     `<li>75 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
     `<li>When every phone has played or thrown in, a fresh hand is dealt.</li>` +
+    `<li>Every seat starts with its first marble already out on its start spot, and three in base.</li>` +
     `</ul>` +
     `<h3>The cards</h3>` +
     `<div class="help-cards">` +
@@ -655,7 +656,8 @@ function helpHtml() {
     `<h3>Gotchas &amp; the home row</h3>` +
     `<ul>` +
     `<li>Land exactly on a rival and it goes back to base &mdash; that is a <b>Gotcha</b>. Passing over does nothing.</li>` +
-    `<li>Coming out of base knocks a rival off your start spot.</li>` +
+    `<li>Coming out of base knocks a rival off your start spot; your own marble is never knocked, ` +
+    `so move it on before a Get-Out can use the spot.</li>` +
     `<li>A full lap leads into your private four-hole home row; the last hole is the gate.</li>` +
     `<li>Counts must be exact, and a marble at the gate is Home for good.</li>` +
     `</ul>` +
