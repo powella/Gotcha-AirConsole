@@ -129,7 +129,6 @@ let turnWarned = false;
 // Pause and deal are table phases with their own timers; the last frame time is
 // shared so both can be measured against the same clock the turn uses.
 let clockNow = 0;
-let pausedAt = 0;
 let dealTimer = 0;
 let dealStart = 0;
 let dealKey = '';
@@ -293,15 +292,17 @@ function togglePause(force) {
   if (next === Boolean(game.paused)) return next;
   setPaused(game, next);
   if (next) {
-    pausedAt = clockNow;
     if (botTimer) {
       clearTimeout(botTimer);
       botTimer = null;
     }
   } else {
-    // The frozen turn keeps the time it had left rather than losing the pause.
-    if (pausedAt && turnEnds) turnEnds += clockNow - pausedAt;
-    pausedAt = 0;
+    // Resuming restarts the frozen turn instead of handing back the seconds it
+    // had left: the clock re-arms at the full window on the next frame, so a
+    // turn resumed after a long pause still gets its whole time.
+    turnKey = '';
+    turnEnds = 0;
+    turnWarned = false;
     scheduleBots();
   }
   renderPause();
@@ -970,7 +971,6 @@ function startMatch(live, count) {
   focusMarble = null;
   turnKey = '';
   turnEnds = 0;
-  pausedAt = 0;
   dealKey = '';
   if (dealTimer) {
     clearTimeout(dealTimer);
@@ -1014,7 +1014,6 @@ function resetToLobby() {
   lastPhase = 'lobby';
   prevHome = {};
   focusMarble = null;
-  pausedAt = 0;
   dealKey = '';
   if (dealTimer) {
     clearTimeout(dealTimer);

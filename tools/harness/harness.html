@@ -338,9 +338,27 @@
           Boolean(resumed) && pauseBtn.getAttribute('aria-pressed') === 'false',
           resumed ? 'playing again with the turn intact' : 'the table stayed paused'
         );
+        // The resumed turn re-arms at the next frame, so wait for the panel to
+        // show that fresh window rather than reading the frozen one.
+        const resumedClock = await waitFor(
+          () => (!clockEl.hidden && /Turn 7\ds/.test(clockEl.textContent || '') ? clockEl.textContent : null),
+          1500
+        );
+        log(
+          'resuming refreshes the turn clock to the full window',
+          Boolean(resumedClock),
+          resumedClock || (clockEl.hidden ? 'the clock is hidden' : clockEl.textContent)
+        );
 
+        // The resumed turn restarts at a full window, so the warp is measured
+        // from the clock on screen rather than from the deadline before the
+        // pause: this lands the warning test inside the last 10 s either way.
+        const clockLeft = () => {
+          const m = /Turn (\d+)s/.exec(clockEl.textContent || '');
+          return m ? Number(m[1]) * 1000 : 0;
+        };
         w.__fire.clear();
-        w.__warp(65000); // 75 s turn, warning at 10 s left
+        w.__warp(Math.max(0, clockLeft() - 9000));
         const hurry = await waitFor(
           () => w.__fire.messages().find((m) => m.data && m.data.t === 'hurry' && m.deviceId === deviceId),
           1200
@@ -351,7 +369,7 @@
           hurry ? 'device ' + deviceId + ' got ' + hurry.data.seconds + ' s' : 'no hurry message'
         );
 
-        w.__warp(11000); // past the deadline
+        w.__warp(10000); // past the deadline
         const timedOut = await waitFor(() => {
           const s = lastState(w);
           const lines = (s && s.data.pub && s.data.pub.log) || [];
