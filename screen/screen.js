@@ -1387,10 +1387,19 @@ function animateEvents(events) {
   if (!board) return;
   const now = performance.now();
   let cursor = 0;
+  // A split 7 arrives as one move event per step, and the whole batch is
+  // applied to the state before a frame runs, so visual still holds every
+  // marble's old hole. Carry each marble's last landed spot forward inside
+  // the batch: otherwise every step restarts from that same stale point and
+  // the run snaps backwards between holes instead of stepping smoothly.
+  const landed = new Map();
   for (const ev of events) {
     if (ev.type === 'move') {
       const info = marbleInfo(ev.marble);
-      let from = visual[ev.marble] || positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
+      let from =
+        landed.get(ev.marble) ||
+        visual[ev.marble] ||
+        positionOf(board, ev.seat, info.idx, ev.from.zone, ev.from.p);
       let start = now + cursor;
       for (const step of ev.path) {
         const to = positionOf(board, ev.seat, info.idx, step.zone, step.p);
@@ -1398,6 +1407,7 @@ function animateEvents(events) {
         from = to;
         start += 92;
       }
+      landed.set(ev.marble, from);
       cursor = Math.max(cursor, start - now);
     } else if (ev.type === 'capture') {
       const info = marbleInfo(ev.marble);
