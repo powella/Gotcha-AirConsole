@@ -190,33 +190,68 @@ function lighten(hex, t) {
 
 // ------------------------------------------------------------------ sound
 
-// Small synthesised cues, no assets. Browsers keep the context suspended
-// until a gesture, so it is created lazily and resumed on the first tap.
+// Small synthesised cues, no assets. A TV is never clicked - the phones are the
+// only input - so nothing can wait for "the first tap" on the screen: the room
+// would sit in silence for the whole match. The context is built at startup and
+// woken at every chance the page gets, because browsers that permit audio start
+// it immediately and browsers that do not need some gesture, any gesture.
 let audio = null;
+let audioBlockedNoted = false;
 
 function ensureAudio() {
   if (!audio) {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return null;
-    audio = new Ctor();
+    try {
+      audio = new Ctor();
+    } catch {
+      return null;
+    }
   }
   return audio;
 }
 
-// Until the TV page has had a gesture there is no context at all: cues are
-// dropped instead of queuing oscillators the browser refuses to start, and only
-// unlockAudio() (the first real gesture) builds one.
-function audioCtx() {
-  return audio && audio.state === 'running' ? audio : null;
-}
-
-function unlockAudio() {
+function wakeAudio() {
   const ac = ensureAudio();
-  if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
+  if (!ac) return null;
+  if (ac.state !== 'running') ac.resume().catch(() => {});
+  return ac;
 }
 
-window.addEventListener('pointerdown', unlockAudio, { once: true });
-window.addEventListener('keydown', unlockAudio, { once: true });
+// Cues are dropped rather than queued while the context is asleep, so a burst
+// of old sounds can never arrive minutes later. A dropped cue still tries to
+// wake the context, which is how the first sound after a key press gets out.
+function audioCtx() {
+  const ac = ensureAudio();
+  if (!ac) return null;
+  if (ac.state === 'running') return ac;
+  if (!audioBlockedNoted) {
+    audioBlockedNoted = true;
+    if (typeof console !== 'undefined' && console.info) {
+      console.info('[gotcha] sound is waiting for a gesture on the TV; any key or tap starts it.');
+    }
+  }
+  ac.resume().catch(() => {});
+  return null;
+}
+
+// Any pointer, tap, key or TV remote press wakes it, including the ones the
+// screen already listens for (P to pause, M to mute) and the arrows a remote
+// sends. Foreground switches and a short retry window cover browsers that lift
+// the autoplay block on their own a moment after load.
+for (const type of ['pointerdown', 'touchstart', 'keydown', 'click']) {
+  window.addEventListener(type, wakeAudio, true);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) wakeAudio();
+});
+wakeAudio();
+let wakeTries = 0;
+const wakeTimer = setInterval(() => {
+  wakeAudio();
+  wakeTries += 1;
+  if (!audio || audio.state === 'running' || wakeTries >= 24) clearInterval(wakeTimer);
+}, 500);
 
 // The cues are always on unless the room asks for quiet. The flag is checked in
 // tone(), so muting covers every cue at the source rather than at each call site.
@@ -230,7 +265,7 @@ function setMuted(next, resume = false) {
   muteBtn.setAttribute('aria-label', muted ? 'Sound off — unmute' : 'Sound on — mute');
   muteBtn.title = muted ? 'Sound off (M) to unmute' : 'Sound on (M) to mute';
   // Unmuting is itself a gesture, so it wakes a TV still waiting for one.
-  if (!muted && resume) unlockAudio();
+  if (!muted && resume) wakeAudio();
 }
 
 muteBtn.addEventListener('click', () => setMuted(!muted, true));
