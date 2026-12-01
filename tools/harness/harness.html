@@ -1127,6 +1127,64 @@
             ', ' + (stillOpen ? 'sheet still open' : 'sheet closed')
         );
 
+        // The two screens without a topbar still carry the master's controls:
+        // the results, and the notice a phone gets while it waits for a seat.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0 },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isTurn: false,
+            isMaster: true,
+            team: 0,
+            rematch: { votes: 0, total: 4, voted: false, master: true },
+          },
+        });
+        const overSound = await waitFor(() => w.document.querySelector('.over [data-act="sound"]'), 1200);
+        log(
+          'the master reaches the sound sheet from the victory screen',
+          Boolean(overSound),
+          overSound ? 'sound button on the results' : 'no button on the results'
+        );
+
+        w.__fire.message(0, {
+          t: 'notice',
+          title: 'Match in progress',
+          text: 'Every seat is taken. You can join the next match.',
+          isMaster: true,
+          audio: { music: 40, sfx: 60, musicOn: false },
+        });
+        const noticeSound = await waitFor(
+          () => (w.document.querySelector('[data-act="sound"]') && /Match in progress/.test(body()) ? true : null),
+          1200
+        );
+        w.__fire.clear();
+        if (noticeSound) w.document.querySelector('[data-act="sound"]').click();
+        const noticeSheet = await waitFor(() => {
+          const el = w.document.querySelector('.sound-sheet');
+          const layer = el && el.closest('.help');
+          return el && layer && !layer.hidden ? el.innerText.replace(/\s+/g, ' ') : null;
+        }, 1200);
+        log(
+          'the master reaches the sound sheet while waiting for a seat',
+          Boolean(noticeSheet) && /40%/.test(noticeSheet) && /OFF/i.test(noticeSheet),
+          noticeSheet || 'no sheet'
+        );
+
+        w.__fire.message(0, {
+          t: 'notice',
+          title: 'Match in progress',
+          text: 'Every seat is taken. You can join the next match.',
+          isMaster: false,
+        });
+        await sleep(200);
+        log(
+          'a waiting phone without the master seat gets no sound button',
+          !w.document.querySelector('[data-act="sound"]'),
+          w.document.querySelector('[data-act="sound"]') ? 'button still there' : 'no button'
+        );
+
         // A seven lists only marbles already in play: base and gate marbles are
         // not offered as targets at all.
         w.__fire.message(0, {

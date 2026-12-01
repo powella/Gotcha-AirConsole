@@ -110,7 +110,14 @@ async function connect() {
   airconsole.onMessage = (from, data) => {
     if (!data || typeof data !== 'object') return;
     if (data.t === 'notice') {
-      notice = { title: data.title || 'Gotcha!', text: data.text || '' };
+      notice = {
+        title: data.title || 'Gotcha!',
+        text: data.text || '',
+        // A phone with no seat can still be the table's master, and then it
+        // keeps the room's volume controls.
+        master: Boolean(data.isMaster),
+      };
+      if (data.audio) audio = data.audio;
       pub = null;
       lobby = null;
       you = null;
@@ -119,6 +126,7 @@ async function connect() {
       // game state as soon as one does.
       if (!helloTimer) helloTimer = setInterval(sayHi, 5000);
       render();
+      refreshSound();
       return;
     }
     if (data.t === 'hurry') {
@@ -273,9 +281,16 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
-// Only the master's phone carries the room's volume controls.
+// Only the master's phone carries the room's volume controls. That holds on
+// the results screen and on the notice screen too: neither has a topbar, and
+// the master would otherwise be locked out of the volume until the next match.
+function canSetSound() {
+  if (you && you.isMaster) return true;
+  return Boolean(notice && notice.master);
+}
+
 function soundButton() {
-  if (!you || !you.isMaster) return '';
+  if (!canSetSound()) return '';
   return '<button class="help-btn sound-btn" data-act="sound" aria-label="Sound settings">\u266a</button>';
 }
 
@@ -739,7 +754,7 @@ function paintSound() {
 // the sheet away instead of offering controls the screen would refuse.
 function refreshSound() {
   if (!soundEl || soundEl.hidden) return;
-  if (!you || !you.isMaster) {
+  if (!canSetSound()) {
     soundEl.hidden = true;
     return;
   }
@@ -780,7 +795,9 @@ function openSound() {
 function renderNotice() {
   root.innerHTML =
     `<div class="topbar"><div><div class="me">Gotcha!</div><div class="sub">Waiting for a seat</div></div>` +
-    `<div class="badge">Wait</div></div>` +
+    `<div class="badge">Wait</div>` +
+    soundButton() +
+    `</div>` +
     `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>`;
 }
 
@@ -891,6 +908,7 @@ function renderOver() {
     .join('');
   root.innerHTML =
     `<div class="over ${won ? 'won' : ''}">` +
+    `<div class="over-tools">${soundButton()}</div>` +
     `<div class="over-kicker">${won ? 'Victory' : 'Game over'}</div>` +
     `<h2>${won ? 'YOUR TEAM WINS!' : `TEAM ${team === null ? '?' : team + 1} WINS`}</h2>` +
     `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +

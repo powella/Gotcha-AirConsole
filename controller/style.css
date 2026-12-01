@@ -758,6 +758,15 @@ body {
   text-align: center;
 }
 
+/* The results screen has no topbar, so the master's sound button sits alone in
+   the corner above the kicker. */
+.over-tools {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 0;
+  margin: -6px 2px 0;
+}
+
 .over-kicker {
   font-family: var(--display);
   font-size: 10.5px;

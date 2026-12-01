@@ -843,10 +843,16 @@ function handleDisconnect(deviceId) {
 
 function sendFullNotice(deviceId) {
   if (!airconsole) return;
+  const rec = seats.find((s) => s.deviceId === deviceId);
   airconsole.message(deviceId, {
     t: 'notice',
     title: 'Match in progress',
     text: 'Every seat is taken. You can join the next match.',
+    // A phone waiting for a seat can still be the table's master - the board
+    // fills around the phones already in the room - so it keeps the room's
+    // volume controls and is told what the mix currently is.
+    isMaster: Boolean(rec && rec.seat === masterSeat()),
+    audio: audioPayload(),
   });
 }
 
