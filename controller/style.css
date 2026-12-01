@@ -691,7 +691,6 @@ body {
 .topbar .sub,
 .badge,
 .section-title,
-.team-row .name,
 .win h2,
 .lobby-board b,
 .lobby-opt .t,
@@ -712,50 +711,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.team-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: #0f151f;
-  border: 1px solid #161e2a;
-}
-
-.team-row .chip {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-
-.team-row .name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.team-row .pips {
-  display: flex;
-  gap: 3px;
-}
-
-.team-row .pip {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #263243;
-}
-
-.team-row .pip.on {
-  background: var(--gold);
-}
-
-.team-row.turn {
-  border-color: rgba(255, 210, 87, 0.55);
 }
 
 .error {

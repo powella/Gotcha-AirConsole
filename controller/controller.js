@@ -286,23 +286,6 @@ function topbar(badge, isTurn) {
   );
 }
 
-function scoreboard() {
-  if (!pub) return '';
-  const rows = pub.players
-    .map((player) => {
-      const pips = Array.from({ length: 4 }, (_, i) => `<span class="pip ${i < player.home ? 'on' : ''}"></span>`).join('');
-      const extra = player.finished ? ' \u2713' : player.assist !== null ? ' \u2192' : '';
-      return (
-        `<div class="team-row ${pub.turnSeat === player.seat ? 'turn' : ''}">` +
-        `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
-        `<span class="name">${escapeHtml(player.name)}${extra}</span>` +
-        `<span class="pips">${pips}</span></div>`
-      );
-    })
-    .join('');
-  return `<div class="section-title">Table</div><div class="teams">${rows}</div>`;
-}
-
 function cardHtml(card, idx, opts = {}) {
   const entry = (you.cards || [])[idx];
   const live =
@@ -490,7 +473,6 @@ function renderTurn() {
       : previewHtml() +
         optionsHtml(cardEntry) +
         `<button class="primary" data-act="confirm" ${canConfirm ? '' : 'disabled'}>Confirm</button>`) +
-    scoreboard() +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
   paintPreview();
 }
@@ -528,7 +510,6 @@ function renderWaiting() {
     `<div class="waiting"><b>${escapeHtml(turnPlayer ? turnPlayer.name : 'Someone')}</b> is playing&hellip;` +
     `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}</div>` +
     handOnlyHtml('Your hand') +
-    scoreboard() +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
@@ -540,7 +521,6 @@ function renderPaused() {
     `Any phone can resume.</div>` +
     handOnlyHtml('Your hand') +
     `<button class="primary" data-act="pause">Resume the match</button>` +
-    scoreboard() +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
@@ -550,7 +530,6 @@ function renderDealing() {
     topbar('Dealing', false) +
     `<div class="waiting"><b>Shuffling &amp; dealing&hellip;</b><br>Hand ${pub.handNumber} &middot; ` +
     `${pub.handSize} cards each</div>` +
-    scoreboard() +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
@@ -855,7 +834,7 @@ function render() {
     return;
   }
   if (you.needAssistChoice) {
-    root.innerHTML = topbar('Home', false) + assistHtml() + scoreboard();
+    root.innerHTML = topbar('Home', false) + assistHtml();
     return;
   }
   if (!you.isTurn) {
