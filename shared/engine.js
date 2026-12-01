@@ -547,7 +547,9 @@ export function publicView(g) {
       handCount: (g.hands[p.seat] || []).length,
       tossed: Boolean(g.tossed[p.seat]),
     })),
-    log: g.log.slice(-8).map((entry) => entry.text),
+    // The panel log is the tall, quiet part of the side rail on a TV, so it
+    // carries more history than a phone-sized list would ever show.
+    log: g.log.slice(-14).map((entry) => entry.text),
     marbles: g.players.map((p) => p.marbles.map((m) => ({ id: m.id, zone: m.zone, p: m.p }))),
   };
 }

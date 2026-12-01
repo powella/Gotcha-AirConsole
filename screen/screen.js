@@ -1942,11 +1942,14 @@ function drawSeatDecorations(now) {
     const labelY = base.center.y + (inward.y / inwardLen) * 88 + 5;
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
-    ctx.font = '700 13px Orbitron, "Trebuchet MS", sans-serif';
+    // 16 board units rather than 13: the board is drawn in a 1000 unit box, so
+    // a 1080p TV renders these labels at roughly their own size, and 13 was
+    // too small to read from the couch.
+    ctx.font = '700 16px Orbitron, "Trebuchet MS", sans-serif';
     ctx.textAlign = 'center';
     const label = player.name.slice(0, 12);
     const labelW = ctx.measureText(label).width;
-    roundRect(ctx, labelX - labelW / 2 - 8, labelY - 16, labelW + 16, 24, 12);
+    roundRect(ctx, labelX - labelW / 2 - 9, labelY - 19, labelW + 18, 30, 14);
     ctx.fillStyle = 'rgba(8,12,18,0.78)';
     ctx.fill();
     ctx.lineWidth = 1.4;
@@ -2122,7 +2125,7 @@ function drawMarbles(now) {
       // selection highlight below is unchanged.
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${Math.round(r * 1.06)}px Orbitron, "Trebuchet MS", sans-serif`;
+      ctx.font = `800 ${Math.round(r * 1.12)}px Orbitron, "Trebuchet MS", sans-serif`;
       ctx.lineWidth = Math.max(1.6, r * 0.24);
       ctx.strokeStyle = 'rgba(255,255,255,0.7)';
       ctx.fillStyle = 'rgba(8,12,18,0.86)';

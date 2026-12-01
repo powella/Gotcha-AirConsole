@@ -17,6 +17,15 @@
   --display: 'Orbitron', 'Trebuchet MS', sans-serif;
 }
 
+/* The big screen is usually a TV across the room, so the whole panel and every
+   overlay is sized in rems against this root. A 1080p set lands near 23px
+   (roughly 45% larger than the old fixed 16px layout), a small set-top box
+   falls back to exactly the 16px layout it had before, and a 4K panel stops at
+   24px so nothing runs away. */
+html {
+  font-size: clamp(16px, 0.9vw + 0.55vh, 24px);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -52,8 +61,10 @@ body {
 }
 
 #panel {
-  flex: 0 0 300px;
-  width: 300px;
+  /* The square board is height-bound on a 16:9 TV, so the spare width goes to
+     the panel: wider rows and larger type instead of empty gutter. */
+  flex: 0 0 clamp(300px, 27vw, 520px);
+  width: clamp(300px, 27vw, 520px);
   background: linear-gradient(180deg, #0f151f, #0a0e15);
   border-left: 1px solid var(--line);
   display: flex;
@@ -118,7 +129,7 @@ body {
   background: linear-gradient(180deg, rgba(255, 210, 87, 0.12), rgba(255, 210, 87, 0.03));
   font-family: var(--display);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 0.8125rem;
   letter-spacing: 0.16em;
   color: var(--gold);
   transition: color 0.2s, border-color 0.2s, background 0.2s;
@@ -165,8 +176,8 @@ body {
    silence the table. It sits in the panel header to stay reachable mid-match. */
 .mute {
   flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
+  width: 2.125rem;
+  height: 2.125rem;
   display: grid;
   place-items: center;
   padding: 0;
@@ -186,8 +197,8 @@ body {
 }
 
 .mute svg {
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   display: block;
 }
 
@@ -223,14 +234,14 @@ body {
 }
 
 .logo {
-  font-size: 26px;
+  font-size: 1.625rem;
   letter-spacing: 4px;
   color: var(--gold);
   font-weight: 700;
 }
 
 .tagline {
-  font-size: 8.5px;
+  font-size: 0.5313rem;
   letter-spacing: 1.2px;
   line-height: 1.6;
   text-transform: uppercase;
@@ -242,7 +253,7 @@ body {
   background: #0b1017;
   border-radius: 10px;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.6;
   color: #c9d7e8;
 }
@@ -267,7 +278,7 @@ body {
   border-radius: 9px;
   border: 1px solid transparent;
   background: #0b1017;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .player.active {
@@ -291,11 +302,11 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .tag {
-  font-size: 9px;
+  font-size: 0.5625rem;
   letter-spacing: 1px;
   text-transform: uppercase;
   color: #0b1017;
@@ -312,7 +323,7 @@ body {
 
 .player .state {
   margin-left: auto;
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--muted);
@@ -346,7 +357,7 @@ body {
 .log {
   flex: 1 1 auto;
   overflow: auto;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 1.55;
   color: var(--muted);
   border-top: 1px solid var(--line);
@@ -369,7 +380,7 @@ button {
   background: #16202e;
   color: var(--text);
   padding: 9px 14px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   cursor: pointer;
 }
 
@@ -412,7 +423,7 @@ button.gold {
   margin: 0;
   color: var(--muted);
   line-height: 1.6;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 /* ---------------------------------------------------------------- pause */
@@ -441,7 +452,7 @@ button.gold {
 
 .pause-kicker {
   font-family: var(--display);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   letter-spacing: 0.34em;
   text-transform: uppercase;
   color: var(--muted);
@@ -450,7 +461,7 @@ button.gold {
 .pause-card h2 {
   margin: 6px 0 8px;
   font-family: var(--display);
-  font-size: 42px;
+  font-size: 2.625rem;
   letter-spacing: 0.22em;
   color: var(--gold);
   text-shadow: 0 0 26px rgba(255, 210, 87, 0.45);
@@ -460,7 +471,7 @@ button.gold {
   margin: 0 0 18px;
   max-width: 360px;
   color: #c2d1e4;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.6;
 }
 
@@ -543,7 +554,7 @@ button.gold {
 
 .victory-kicker {
   font-family: var(--display);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   letter-spacing: 0.34em;
   text-transform: uppercase;
   color: var(--muted);
@@ -561,7 +572,7 @@ button.gold {
 
 .victory-sub {
   margin: 0;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
@@ -614,14 +625,14 @@ button.gold {
   display: grid;
   place-items: center;
   font-family: var(--display);
-  font-size: 44px;
+  font-size: 2.75rem;
   font-weight: 800;
   color: rgba(255, 255, 255, 0.72);
 }
 
 .winner-name {
   font-family: var(--display);
-  font-size: 19px;
+  font-size: 1.1875rem;
   letter-spacing: 0.05em;
   color: #f2f6fc;
 }
@@ -629,7 +640,7 @@ button.gold {
 .winner-tag {
   margin-top: 5px;
   font-family: var(--display);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.24em;
   text-transform: uppercase;
   color: var(--team);
@@ -674,7 +685,7 @@ button.gold {
   flex: 1 1 auto;
   min-width: 4.6em;
   font-family: var(--display);
-  font-size: 12px;
+  font-size: 0.75rem;
   letter-spacing: 0.04em;
   white-space: nowrap;
   overflow: hidden;
@@ -683,7 +694,7 @@ button.gold {
 
 .stat-row .num {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 700;
   color: var(--gold);
   white-space: nowrap;
@@ -691,7 +702,7 @@ button.gold {
 
 .stat-row .num small {
   margin-left: 3px;
-  font-size: 9px;
+  font-size: 0.5625rem;
   font-weight: 400;
   letter-spacing: 0.12em;
   color: var(--muted);
@@ -706,7 +717,7 @@ button.gold {
 
 .victory-actions button {
   font-family: var(--display);
-  font-size: 12px;
+  font-size: 0.75rem;
   letter-spacing: 0.16em;
   padding: 12px 24px;
 }
@@ -714,7 +725,7 @@ button.gold {
 .victory-votes {
   margin-top: 10px;
   font-family: var(--display);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--muted);
@@ -744,7 +755,7 @@ button.gold {
   border-radius: 11px;
   background: rgba(255, 210, 87, 0.06);
   color: #c9d7e8;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.5;
 }
 
@@ -755,7 +766,7 @@ button.gold {
 .rules-brief-title {
   margin-bottom: 6px;
   font-family: var(--display);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--gold);
@@ -777,7 +788,7 @@ button.gold {
   width: 100%;
   padding: 7px 8px;
   font-family: var(--display);
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 0.1em;
 }
 
@@ -799,7 +810,11 @@ button.gold {
 
 .rules-sheet {
   margin: auto;
-  width: min(1180px, 96vw);
+  /* Wide enough that the larger TV type still lands in three columns rather
+     than a tall stack, with an internal scroll as the safety net. */
+  width: min(1500px, 96vw);
+  max-height: calc(100vh - 44px);
+  overflow-y: auto;
   padding: 20px 24px 24px;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -821,7 +836,7 @@ button.gold {
 
 .rules-kicker {
   font-family: var(--display);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.3em;
   text-transform: uppercase;
   color: var(--muted);
@@ -839,7 +854,7 @@ button.gold {
   max-width: 70ch;
   margin: 0;
   color: #c9d7e8;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.55;
 }
 
@@ -847,13 +862,15 @@ button.gold {
   flex: 0 0 auto;
   padding: 11px 18px;
   font-family: var(--display);
-  font-size: 12px;
+  font-size: 0.75rem;
   letter-spacing: 0.12em;
 }
 
 .rules-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  /* Wider minimum so the larger TV type lays out in three roomy columns and
+     the whole rulebook still fits a 1080p screen without scrolling. */
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
   gap: 12px;
   margin-top: 14px;
 }
@@ -868,7 +885,7 @@ button.gold {
 .rules-block h2 {
   margin: 0 0 7px;
   font-family: var(--display);
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--gold);
@@ -881,7 +898,7 @@ button.gold {
   margin: 0;
   padding-left: 16px;
   color: #c9d7e8;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
 
@@ -909,7 +926,7 @@ button.gold {
 .rules-cards dt {
   flex: 0 0 130px;
   font-family: var(--display);
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 0.06em;
   color: var(--gold);
 }
@@ -918,7 +935,7 @@ button.gold {
   flex: 1 1 auto;
   margin: 0;
   color: #c9d7e8;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   line-height: 1.45;
 }
 
@@ -936,10 +953,10 @@ button.gold {
   }
   #rules-title {
     margin: 2px 0 4px;
-    font-size: 26px;
+    font-size: 1.625rem;
   }
   .rules-goal {
-    font-size: 13px;
+    font-size: 0.8125rem;
     line-height: 1.45;
   }
   .rules-head button {
@@ -957,7 +974,7 @@ button.gold {
   }
   .rules-block ul {
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
     line-height: 1.45;
   }
   .rules-cards {
@@ -965,10 +982,10 @@ button.gold {
   }
   .rules-cards dt {
     flex-basis: 104px;
-    font-size: 10.5px;
+    font-size: 0.6563rem;
   }
   .rules-cards dd {
-    font-size: 12px;
+    font-size: 0.75rem;
     line-height: 1.4;
   }
 }
@@ -1002,7 +1019,7 @@ button.gold {
   background: rgba(255, 210, 87, 0.05);
   border-radius: 10px;
   padding: 9px 12px;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.5;
   color: #c9d7e8;
 }
@@ -1011,7 +1028,7 @@ button.gold {
   display: flex;
   justify-content: space-between;
   font-family: var(--display);
-  font-size: 9.5px;
+  font-size: 0.5938rem;
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1036,7 +1053,7 @@ button.gold {
 .series-row .team {
   flex: 1 1 auto;
   font-family: var(--display);
-  font-size: 10.5px;
+  font-size: 0.6563rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
@@ -1063,13 +1080,13 @@ button.gold {
   width: 14px;
   text-align: right;
   font-family: var(--display);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   color: var(--text);
 }
 
 .series-note {
   margin-top: 6px;
-  font-size: 10px;
+  font-size: 0.625rem;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -1079,7 +1096,7 @@ button.gold {
   justify-content: space-between;
   gap: 8px;
   font-family: var(--display);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #dbe6f4;
@@ -1092,7 +1109,7 @@ button.gold {
 .victory-series {
   margin: 10px 0 0;
   font-family: var(--display);
-  font-size: 11px;
+  font-size: 0.6875rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: rgba(255, 210, 87, 0.9);
