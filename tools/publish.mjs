@@ -33,6 +33,7 @@ const DEPLOY_SET = [
   'controller/preview.js',
   'controller/style.css',
   'shared/board.js',
+  'shared/bots.js',
   'shared/cards.js',
   'shared/config.js',
   'shared/engine.js',

@@ -15,12 +15,7 @@ import {
   setPaused,
 } from '../shared/engine.js';
 import { buildBoard, positionOf } from '../shared/board.js';
-import {
-  planForward,
-  planBackward,
-  planExit,
-  findSplitAlloc,
-} from '../shared/rules.js';
+import { BOT_STYLES, botChoice, botStyleFor } from '../shared/bots.js';
 import { HOME_HOLES, teamOf } from '../shared/config.js';
 import { restorableSeat } from '../shared/seats.js';
 
@@ -2437,20 +2432,6 @@ function drawMarbles(now) {
   }
 }
 
-function planOf(controlSeat, option) {
-  const player = game.players[controlSeat];
-  if (option.type === 'exit') return planExit(game, controlSeat);
-  if (option.type === 'back') {
-    const marble = player.marbles.find((m) => m.id === option.marble);
-    return planBackward(game, controlSeat, marble, 4);
-  }
-  if (option.type === 'step') {
-    const marble = player.marbles.find((m) => m.id === option.marble);
-    return planForward(game, controlSeat, marble, option.steps);
-  }
-  return null;
-}
-
 function clipName(text, max) {
   const value = String(text || '');
   return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
@@ -2773,8 +2754,10 @@ function settleBotAssists() {
   }
 }
 
-// One chooser for bot seats and for human turns that run out of time: prefer
-// captures, then leaving base, then splitting, with a little randomness.
+// One chooser for bot seats and for human turns that run out of time. The
+// manners live in shared/bots.js; a human whose clock ran out is played by the
+// balanced house manner rather than by a persona, and no bot ever sends its own
+// partner home while another move exists.
 function pickMove(seat) {
   const view = personalView(game, seat);
 
@@ -2783,47 +2766,17 @@ function pickMove(seat) {
     return;
   }
 
-  const control = controlSeatOf(game, seat);
+  const rec = seats[seat];
+  const style = rec && rec.bot ? botStyleFor(seat) : BOT_STYLES[0];
   if (game.selection[seat]) setSelection(game, seat, null, null);
 
-  const pool = [];
-  for (const card of view.cards) {
-    for (const option of card.options) {
-      let weight = 1;
-      const plan = option.type === 'swap' ? null : planOf(control, option);
-      if (plan) weight += plan.captures.length * 9;
-      if (option.type === 'exit') weight += 3;
-      if (option.type === 'split') weight += 2;
-      pool.push({ cardIdx: card.idx, option, weight });
-    }
-  }
-
-  if (pool.length === 0) {
+  const choice = botChoice(game, seat, style);
+  if (!choice) {
     tossHand(game, seat);
     return;
   }
 
-  const total = pool.reduce((sum, item) => sum + item.weight, 0);
-  let roll = Math.random() * total;
-  let pick = pool[pool.length - 1];
-  for (const item of pool) {
-    roll -= item.weight;
-    if (roll <= 0) {
-      pick = item;
-      break;
-    }
-  }
-
-  let alloc = null;
-  if (pick.option.type === 'split') {
-    alloc = findSplitAlloc(game, seat, control, 7);
-    if (!alloc) {
-      tossHand(game, seat);
-      return;
-    }
-  }
-
-  const result = playOption(game, seat, pick.cardIdx, pick.option.key, alloc);
+  const result = playOption(game, seat, choice.cardIdx, choice.key, choice.alloc);
   if (!result.ok) setSelection(game, seat, null, null);
   else animateEvents(result.events);
 }

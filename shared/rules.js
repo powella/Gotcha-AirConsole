@@ -207,7 +207,9 @@ function simKey(sim, ownerSeat, remaining) {
 }
 
 // Assign exactly `total` forward steps across the player's marbles, all legal.
-export function findSplitAlloc(g, seat, ownerSeat, total = 7) {
+// `stepFilter` can refuse a single step (the bots use it to keep a 7 off their
+// own partner) without changing what counts as a legal allocation.
+export function findSplitAlloc(g, seat, ownerSeat, total = 7, stepFilter = null) {
   const sim = makeSim(g);
   const out = [];
   const seen = new Set();
@@ -221,6 +223,7 @@ export function findSplitAlloc(g, seat, ownerSeat, total = 7) {
       if (!inPlayMarble(marble)) continue;
       const plan = planForward(state, ownerSeat, marble, 1);
       if (!plan) continue;
+      if (stepFilter && !stepFilter(plan)) continue;
       const next = cloneSim(state);
       applyPlanToSim(next, plan);
       out.push(marble.id);

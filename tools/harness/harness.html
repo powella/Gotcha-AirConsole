@@ -1409,6 +1409,172 @@
 
       }
 
+      // Bots: three manners, and the one rule they all share. These run against
+      // the real engine, so a friendly Gotcha would show up as a capture event.
+      async function botTests() {
+        heading('Bots (shared/bots.js on a real 4-player table)');
+        const bots = await import(app('shared/bots.js'));
+        const engine = await import(app('shared/engine.js'));
+        const rules = await import(app('shared/rules.js'));
+
+        const manners = [0, 1, 2, 3, 4, 5].map((seat) => bots.botStyleFor(seat).id);
+        log(
+          'every bot seat gets one of three manners and keeps it',
+          manners.join(',') === 'balanced,protective,angry,balanced,protective,angry',
+          manners.join(', ')
+        );
+
+        // Cells are 0 for seat 0's start, 18/36/54 for the others, so a marble
+        // parked on cell 3 belongs to seat 2 (the partner) and cell 4 to seat 1
+        // (a rival). A 3 walks onto the partner, a 4 onto the rival.
+        function botTable(hand, parked) {
+          const g = engine.createGame(4, ['P1', 'P2', 'P3', 'P4']);
+          engine.finishDealing(g);
+          g.turnSeat = 0;
+          for (const p of g.players) {
+            for (const m of p.marbles) {
+              m.zone = 'base';
+              m.p = -1;
+            }
+          }
+          for (const [seat, idx, p] of parked) {
+            const m = g.players[seat].marbles[idx];
+            m.zone = 'track';
+            m.p = p;
+          }
+          g.hands[0] = hand;
+          return g;
+        }
+
+        const trap = botTable(
+          [
+            { id: '1S3', rank: '3', suit: 'S' },
+            { id: '1S4', rank: '4', suit: 'S' },
+          ],
+          [[0, 0, 0], [1, 0, 58], [2, 0, 39]]
+        );
+        const ontoPartner = rules.planForward(trap, 0, trap.players[0].marbles[0], 3);
+        const ontoRival = rules.planForward(trap, 0, trap.players[0].marbles[0], 4);
+        const picks = [];
+        for (let i = 0; i < 90; i += 1) {
+          picks.push(bots.botChoice(trap, 0, bots.botStyleFor(i % 3)));
+        }
+        const stray = picks.filter((c) => !c || c.cardIdx !== 1);
+        log(
+          'a bot never knocks its own partner home while another card will do',
+          Boolean(ontoPartner && ontoPartner.captures.some((c) => c.seat === 2)) &&
+            Boolean(ontoRival && ontoRival.captures.some((c) => c.seat === 1)) &&
+            stray.length === 0,
+          picks.length +
+            ' rolls, ' +
+            stray.length +
+            ' took the partner; the 3 hits seat ' +
+            (ontoPartner ? ontoPartner.captures.map((c) => c.seat).join('/') : 'nothing') +
+            ', the 4 hits seat ' +
+            (ontoRival ? ontoRival.captures.map((c) => c.seat).join('/') : 'nothing')
+        );
+
+        const cornered = botTable([{ id: '1S3', rank: '3', suit: 'S' }], [[0, 0, 0], [2, 0, 39]]);
+        const forced = bots.botChoice(cornered, 0, bots.BOT_STYLES[0]);
+        log(
+          'with no other move the bot still plays the card that hits its partner',
+          Boolean(forced) && forced.cardIdx === 0,
+          forced ? 'played card ' + forced.cardIdx + ' as ' + forced.key : 'the bot refused to move'
+        );
+
+        // Same board twice: a 5 lands on a rival, a 2 lands on an empty hole.
+        // Count how often each manner takes the Gotcha over 400 pinned rolls.
+        function seeded(seed) {
+          let s = seed >>> 0;
+          return () => {
+            s = (s * 1664525 + 1013904223) >>> 0;
+            return s / 4294967296;
+          };
+        }
+        const hunt = botTable(
+          [
+            { id: '1S5', rank: '5', suit: 'S' },
+            { id: '1S2', rank: '2', suit: 'S' },
+          ],
+          [[0, 0, 0], [1, 0, 59]]
+        );
+        const huntCount = (style) => {
+          const rng = seeded(20261202);
+          let hits = 0;
+          for (let i = 0; i < 400; i += 1) {
+            const choice = bots.botChoice(hunt, 0, style, rng);
+            if (choice && choice.cardIdx === 0) hits += 1;
+          }
+          return hits;
+        };
+        const angry = huntCount(bots.styleById('angry'));
+        const balanced = huntCount(bots.styleById('balanced'));
+        const protective = huntCount(bots.styleById('protective'));
+        log(
+          'the angry bot goes hunting more often than the protective one',
+          angry > protective && balanced > 0 && balanced < angry,
+          'captures out of 400: angry ' + angry + ', balanced ' + balanced + ', protective ' + protective
+        );
+
+        // A whole bot match played out through the engine. A partner Gotcha is
+        // allowed only when the rules leave the bot no other legal move at all.
+        const sim = engine.createGame(4, ['B1', 'B2', 'B3', 'B4']);
+        engine.finishDealing(sim);
+        let plays = 0;
+        let forcedHits = 0;
+        let unforcedHits = 0;
+        for (let i = 0; i < 400 && sim.phase === 'playing'; i += 1) {
+          engine.finishDealing(sim);
+          const seat = sim.turnSeat;
+          const player = sim.players[seat];
+          if (player.finished) {
+            const mate = sim.players.find((p) => p.team === player.team && p.seat !== seat && !p.finished);
+            if (player.needAssistChoice && mate) engine.chooseAssist(sim, seat, mate.seat);
+            engine.advanceTurn(sim);
+            continue;
+          }
+          const style = bots.botStyleFor(seat);
+          const choice = bots.botChoice(sim, seat, style);
+          if (!choice) {
+            const tossed = engine.tossHand(sim, seat);
+            if (!tossed.ok) engine.advanceTurn(sim);
+            continue;
+          }
+          // Was every legal move a partner move this turn? Only then may a
+          // friendly Gotcha happen.
+          const view = engine.personalView(sim, seat);
+          const control = engine.controlSeatOf(sim, seat);
+          const cornered = view.cards.every((c) =>
+            c.options.every((opt) => {
+              const value = bots.scoreOption(sim, seat, control, opt, style);
+              return !value || value.friendly;
+            })
+          );
+          const result = engine.playOption(sim, seat, choice.cardIdx, choice.key, choice.alloc);
+          if (!result.ok) {
+            engine.advanceTurn(sim);
+            continue;
+          }
+          plays += 1;
+          for (const ev of result.events) {
+            if (ev.type !== 'capture' || sim.players[ev.seat].team !== sim.players[ev.by].team) continue;
+            if (cornered) forcedHits += 1;
+            else unforcedHits += 1;
+          }
+        }
+        log(
+          'a bot only sends a partner home when the rules leave it no other move',
+          unforcedHits === 0 && plays >= 80,
+          plays +
+            ' cards played, ' +
+            unforcedHits +
+            ' needless partner hits, ' +
+            forcedHits +
+            ' forced' +
+            (sim.phase === 'over' ? ', team ' + (sim.winnerTeam + 1) + ' won' : ', match unfinished')
+        );
+      }
+
       (async () => {
         try {
           await screenTests();
@@ -1429,6 +1595,11 @@
           await phoneTests();
         } catch (e) {
           log('phone tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await botTests();
+        } catch (e) {
+          log('bot tests ran', false, String(e && e.message ? e.message : e));
         }
         const failed = report.filter((r) => !r.pass).length;
         heading(failed === 0 ? 'All ' + report.length + ' checks passed.' : failed + ' of ' + report.length + ' checks failed.');

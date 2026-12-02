@@ -694,6 +694,10 @@ function helpHtml() {
     `<h3>Assists</h3>` +
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
     `the match. The game ends when both of you are home.</p>` +
+    `<h3>Bots</h3>` +
+    `<p class="help-line">Empty seats are played by bots, and each one has its own temper: some play it ` +
+    `balanced, some guard their marbles, some hunt <b>Gotchas</b>. None of them will send their own ` +
+    `partner home while they have any other move.</p>` +
     `<p class="help-note">The turn clock keeps running while this sheet is open.</p>` +
     `<button class="help-done" data-help-close>Back to the game</button>` +
     `</div>` +
