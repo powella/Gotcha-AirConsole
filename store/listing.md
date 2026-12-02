@@ -22,9 +22,12 @@ is ready to paste; the images are beside this file.
   1024 × 1024 to re-shoot it. The PNG version is over the 1 MB limit, so the JPEG
   is the one to upload.
 - **Screenshot:** shot from the real TV screen at 1920 × 1080 in demo mode with
-  four seats (hand 3, marbles on the track, play log on the right). The one
-  generated `screen build …` debug line was removed from the panel for the still;
-  nothing else was changed or staged.
+  four seats (hand 3, marbles on the track, play log on the right). Demo seats
+  carry table nicknames (Marble Mike, Card Shark, Jack Swap, Queen Rox) rather
+  than `Bot 1`–`Bot 4`, so the still reads as a real table; the bot chips are
+  hidden in demo mode for the same reason. The one generated `screen build …`
+  debug line was removed from the panel for the still; nothing else was changed
+  or staged.
 
 ## Not part of the deploy
 

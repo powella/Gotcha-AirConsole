@@ -1044,10 +1044,14 @@ function startMatch(live, count) {
   scheduleBots();
 }
 
+// Demo seats carry table nicknames instead of "Bot 1", so the shop window and
+// every screenshot read like a real table. They are still bot-driven.
+const DEMO_NAMES = ['Marble Mike', 'Card Shark', 'Jack Swap', 'Queen Rox', 'Rook Riot', 'Rollin Ace'];
+
 function startDemo(count) {
   const bots = [];
   for (let i = 0; i < count; i += 1) {
-    bots.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
+    bots.push({ deviceId: null, seat: i, name: DEMO_NAMES[i % DEMO_NAMES.length], bot: true, online: true });
   }
   startMatch(bots, count);
 }
@@ -2675,7 +2679,7 @@ function updatePanel() {
         `<div class="player ${game.turnSeat === player.seat ? 'active' : ''} ${player.finished ? 'done' : ''}">` +
         `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
         `<span class="name">${escapeHtml(player.name)}${assist}</span>` +
-        (isBot(player.seat) ? '<span class="tag">bot</span>' : '') +
+        (isBot(player.seat) && !demoMode ? '<span class="tag">bot</span>' : '') +
         `<span class="dots">${dots}</span></div>`
       );
     })
