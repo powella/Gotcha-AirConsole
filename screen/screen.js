@@ -71,6 +71,10 @@ const rulesBrief = document.getElementById('rules-brief');
 const rulesFull = document.getElementById('rules-full');
 const rulesOpen = document.getElementById('rules-open');
 const rulesClose = document.getElementById('rules-close');
+const creditsEl = document.getElementById('credits');
+const creditsLink = document.getElementById('credits-open');
+const creditsClose = document.getElementById('credits-close');
+const creditsBuild = document.getElementById('credits-build');
 
 // The lobby carries a short rules card; the expanded sheet is one button away.
 // Both stay out of the way once a match is on the board.
@@ -141,7 +145,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-11-30 feedback';
+const BUILD = '2026-12-02 credits';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -161,6 +165,26 @@ let seriesRecorded = false;
 let confetti = [];
 let confettiFrameId = 0;
 let victoryShown = false;
+
+// ------------------------------------------------------------------ credits
+
+// The credits are a layer over whatever is showing, so the panel can open them
+// in the lobby, mid-match and on the victory card alike. The build printed in
+// them is the same BUILD the panel boots with, so the date on screen and the
+// URL cache-buster can never disagree.
+function openCredits(open) {
+  creditsEl.hidden = !open;
+}
+
+creditsBuild.textContent = `build ${BUILD}`;
+creditsLink.addEventListener('click', () => openCredits(true));
+creditsClose.addEventListener('click', () => openCredits(false));
+creditsEl.addEventListener('click', (event) => {
+  if (event.target === creditsEl) openCredits(false);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !creditsEl.hidden) openCredits(false);
+});
 
 // ------------------------------------------------------------------ helpers
 
@@ -1266,6 +1290,12 @@ function showVictory() {
   back.textContent = 'BACK TO LOBBY';
   back.onclick = rematchNow;
   victoryActions.appendChild(back);
+  // The credits are readable from the celebration too, without giving up the
+  // rematch vote or the winning table underneath.
+  const credits = document.createElement('button');
+  credits.textContent = 'CREDITS';
+  credits.onclick = () => openCredits(true);
+  victoryActions.appendChild(credits);
   updateVictoryVotes();
   victoryShown = true;
   victoryEl.hidden = false;

@@ -69,6 +69,9 @@
         </div>
         <div id="log" class="log"></div>
         <div id="actions" class="actions"></div>
+        <!-- Credits stay one tap from every panel state, the lobby and the
+             final hand alike. -->
+        <button id="credits-open" class="credit-link" type="button">Credits</button>
       </aside>
     </div>
 
@@ -164,6 +167,56 @@
             </ul>
           </section>
         </div>
+      </div>
+    </div>
+
+    <!-- The credits sheet: who made it, the tool it was made with, and the
+         older games it grew out of. Opened from the panel or the victory card
+         and closed the same way as the rulebook. -->
+    <div id="credits" hidden>
+      <div class="credits-sheet" role="dialog" aria-modal="true" aria-labelledby="credits-title">
+        <header class="credits-head">
+          <div>
+            <div class="credits-kicker">Gotcha! The Card &amp; Marble Game &middot; credits</div>
+            <h1 id="credits-title">Thank you for playing</h1>
+            <p class="credits-thanks">
+              Thank you for giving this table a night &mdash; and an extra one if you taught the
+              rules to somebody new. A game only lasts as long as the people who pass it on.
+            </p>
+          </div>
+          <button id="credits-close" class="gold">Back to the table</button>
+        </header>
+
+        <div class="credits-lines">
+          <div class="credit-line">
+            <span class="credit-role">Game &amp; code</span>
+            <span class="credit-who">Andrew Maricel</span>
+            <span class="credit-note">andrewmaricel.com</span>
+          </div>
+          <div class="credit-line">
+            <span class="credit-role">Built with</span>
+            <span class="credit-who">Freebuff</span>
+            <span class="credit-note">code, tests and artwork made alongside Freebuff's coding agent</span>
+          </div>
+          <div class="credit-line">
+            <span class="credit-role">Release</span>
+            <span class="credit-who">December 2026</span>
+            <span class="credit-note">version 1.0 &middot; <span id="credits-build">build</span></span>
+          </div>
+        </div>
+
+        <section class="credits-roots">
+          <h2>Where the game comes from</h2>
+          <p>
+            Cross-and-circle marble races are older than any one rulebook. This one borrows its
+            bones from <b>Pachisi and Chaupar</b> in India, from <b>Ludo</b>, <b>Parcheesi</b> and
+            <b>Sorry!</b>, the versions that carried those bones around the world, and from
+            <b>Mensch &auml;rgere dich nicht</b>, a German table staple for a century. Most of all
+            it leans on <b>Tock</b>, the card-and-marble race game of Quebec and the French
+            Caribbean, where cards move the marbles, a Jack swaps two of them, and partners sit
+            across the board. None of that belongs to us. We only added the shout.
+          </p>
+        </section>
       </div>
     </div>
 

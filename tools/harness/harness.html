@@ -532,6 +532,32 @@
         const playerList = () => w.document.getElementById('players').innerText.replace(/\s+/g, ' ').trim();
         const panelLog = () => w.document.getElementById('log').innerText;
 
+        // The credits are on the panel before anyone has joined, close with
+        // Escape like the rulebook, and name the maker, the tool, the date and
+        // the older games this one grew out of.
+        const credits = w.document.getElementById('credits');
+        const creditsLink = w.document.getElementById('credits-open');
+        if (creditsLink) creditsLink.click();
+        const creditText = credits ? credits.innerText.replace(/\s+/g, ' ').trim() : '';
+        const creditsShown = Boolean(credits) && !credits.hidden;
+        const creditBuild = w.document.getElementById('credits-build');
+        w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+        log(
+          'the panel opens a credits sheet with the maker, tool, date and roots',
+          creditsShown &&
+            Boolean(credits) &&
+            credits.hidden &&
+            /Thank you for playing/.test(creditText) &&
+            /Andrew Maricel/.test(creditText) &&
+            /Freebuff/.test(creditText) &&
+            /December 2026/.test(creditText) &&
+            /Pachisi/.test(creditText) &&
+            /Tock/.test(creditText) &&
+            Boolean(creditBuild) &&
+            /^build \d{4}-\d\d-\d\d/.test(creditBuild.textContent.trim()),
+          creditText.slice(0, 200) || 'no credits sheet in the panel'
+        );
+
         // The harness beats for the phones that are still awake, so only the
         // phone under test falls silent.
         const beat = setInterval(() => {
@@ -783,6 +809,25 @@
           withPicture > 0 && asked.length >= withPicture && asked.every((size) => size >= 256),
           asked.length ? asked.join(', ') + ' px (the SDK defaults to 64)' : 'no picture requested'
         );
+
+        // The celebration's own credits button opens the sheet over the winners
+        // without ending the match or losing the rematch vote.
+        const creditButton = [...w.document.querySelectorAll('#victory-actions button')].find(
+          (b) => /credits/i.test(b.textContent)
+        );
+        if (creditButton) creditButton.click();
+        const creditSheet = w.document.getElementById('credits');
+        const creditOverWinners = await waitFor(
+          () => (creditSheet && !creditSheet.hidden ? creditSheet : null),
+          1000
+        );
+        log(
+          'the victory screen opens the credits without leaving the celebration',
+          Boolean(creditButton) && Boolean(creditOverWinners) && !victory().hidden,
+          creditButton ? 'credits opened over the winning table' : 'no credits button on the victory card'
+        );
+        const creditDismiss = w.document.getElementById('credits-close');
+        if (creditDismiss) creditDismiss.click();
 
         const rows = [...w.document.querySelectorAll('#victory-stats .stat-row')];
         const expected = over.data.pub.players
