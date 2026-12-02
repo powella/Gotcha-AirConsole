@@ -55,7 +55,7 @@ results.
 | Path | What lives there |
 | --- | --- |
 | `screen.html`, `screen/` | TV screen: board, table, turn clock, credits sheet |
-| `controller.html`, `controller/` | Phone controller, sized to fit AirConsole's fixed window |
+| `controller.html`, `controller/` | Phone controller; scrolls like a phone page, sized for a big screen and a small one |
 | `shared/` | Rules (`rules.js`), game engine (`engine.js`), seat handling, config |
 | `tools/publish.mjs` | Builds `dist/` — the deploy set, with cache-busted URLs |
 | `tools/harness/` | Browser harness for the whole game |

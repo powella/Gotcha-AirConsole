@@ -109,7 +109,9 @@ async function connect() {
       return;
     }
   }
-  airconsole = new window.AirConsole();
+  // setup_document: false stops AirConsole locking the document: this page
+  // scrolls like a normal phone page, and the rules sheet scrolls on its own.
+  airconsole = new window.AirConsole({ setup_document: false });
   airconsole.onMessage = (from, data) => {
     if (!data || typeof data !== 'object') return;
     if (data.t === 'notice') {
@@ -645,7 +647,7 @@ function helpHtml() {
     `</div>` +
     `<button class="help-x" data-help-close aria-label="Close rules">&times;</button>` +
     `</div>` +
-    `<div class="help-body">` +
+    `<div class="help-body scrollable">` +
     `<p class="help-goal">Partners sit opposite. Play one card a turn, knock rivals back to base, ` +
     `and be the first team with all eight marbles Home.</p>` +
     `<h3>Every turn</h3>` +
@@ -744,7 +746,7 @@ function soundHtml() {
     `<div class="help-title" id="sound-title">Sound</div>` +
     `<div class="help-brand">Set from the master's phone</div>` +
     `</div><button class="help-x" data-sound-close aria-label="Close sound">&times;</button></div>` +
-    `<div class="help-body">` +
+    `<div class="help-body scrollable">` +
     mixRow('Music', 'music', audio.music) +
     mixRow('Effects', 'sfx', audio.sfx) +
     `<div class="sound-row"><span class="sound-label">Music bed</span>` +

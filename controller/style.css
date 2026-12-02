@@ -25,17 +25,18 @@
 
 html,
 body {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   background:
     radial-gradient(120% 60% at 50% 0%, #17202d 0%, #0a0e15 55%),
     var(--bg);
   color: var(--text);
   font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
-  overscroll-behavior: none;
-  /* AirConsole hands the phone a fixed window and does not let the page
-     scroll, so every screen has to fit the height it is given. */
-  overflow: hidden;
+  /* The controller scrolls like a normal phone page: the AirConsole bridge is
+     created with setup_document: false, so nothing locks the document and a
+     long hand or a big phone's line height is never clipped. */
+  overscroll-behavior-y: contain;
+  overflow-x: hidden;
 }
 
 /* The player's colour runs along the top edge of every screen, matching the
@@ -51,17 +52,14 @@ body::before {
 }
 
 #root {
-  height: 100%;
+  /* Grows with its content instead of being squeezed into the given window. */
+  min-height: 100vh;
+  min-height: 100dvh;
   padding: 12px 10px 10px;
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* A last-resort scroll for an unusually tall picker; the confirm button is
-     pinned above it, so a turn can always be finished. */
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
 }
 
 .loading {
@@ -188,29 +186,31 @@ body::before {
 }
 
 .hand {
-  /* One row, however many cards this hand holds. Two rows of cards is what
-     pushed Confirm off the bottom of a small phone. */
+  /* Cards wrap three across, so a six-card hand is two rows of three and each
+     card stays big enough to read on a large phone. */
+  --hand-gap: clamp(5px, 1.8vw, 10px);
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: flex-start;
   flex: 0 0 auto;
-  gap: clamp(4px, 1.4vw, 8px);
+  gap: var(--hand-gap);
   /* Room for the selected card's pop and halo: below it, the title above; at
      either edge, the card's own glow. */
   padding: 16px 3px 0;
 }
 
 .hand .card {
-  flex: 1 1 0;
+  flex: 0 1 calc((100% - 2 * var(--hand-gap)) / 3);
   min-width: 0;
-  /* A tablet should not turn five cards into posters. */
-  max-width: 88px;
+  /* Three across on a tablet should not turn cards into posters. */
+  max-width: 118px;
 }
 
 .preview {
   display: flex;
   flex-direction: column;
-  height: clamp(64px, 15vh, 158px);
+  height: clamp(72px, 18vh, 170px);
   border-radius: 12px;
   border: 1px solid var(--line);
   background: radial-gradient(120% 120% at 50% 0%, #17202d 0%, #0b111a 72%);
@@ -1112,6 +1112,8 @@ body::before {
 .help-body {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  min-height: 0;
   padding: 12px 14px 16px;
   color: #c9d7e8;
   font-size: 13px;
@@ -1340,23 +1342,16 @@ body::before {
   text-transform: uppercase;
 }
 
-/* -------------------------------------------------------------- phone fit */
+/* --------------------------------------------------------------- scrolling */
 
-/* AirConsole's window is fixed and does not scroll. The action a turn needs is
-   pinned to the bottom edge, and the pickers above it shrink to fit instead. */
-.primary,
-.toss,
-.ready-btn,
-.rematch-btn {
-  position: sticky;
-  bottom: env(safe-area-inset-bottom, 0px);
-  z-index: 4;
-  margin-top: auto;
-}
-
-/* Feedback floats above the pinned button rather than over it. */
-.error {
-  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+/* The page keeps its own scroll (setup_document: false). Anything that can
+   outgrow a short phone opts in here: momentum scrolling on iOS, and a
+   vertical pan that leaves taps alone. */
+.scrollable {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  min-height: 0;
 }
 
 /* Short phones (iPhone 6S class) and narrow ones lose padding, not controls. */
@@ -1391,9 +1386,6 @@ body::before {
   .section-title {
     margin: 2px 2px -3px;
     font-size: 11px;
-  }
-  .preview {
-    height: 64px;
   }
   .hand {
     padding-top: 14px;

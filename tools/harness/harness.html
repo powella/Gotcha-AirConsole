@@ -1090,8 +1090,8 @@
           waitingHand ? waitingHand.map((c) => c.innerText.replace(/\s+/g, '')).join(' ') : body().slice(0, 90)
         );
 
-        // AirConsole windows do not scroll, so the widest hand the game deals
-        // (six cards) plus a three-move list has to fit with Confirm in reach.
+        // The widest hand the game deals (six cards) plus a three-move list:
+        // the page scrolls, so Confirm has to be reachable down there.
         const sixHand = [
           { id: '1S2', rank: '2', suit: 'S' },
           { id: '1H7', rank: '7', suit: 'H' },
@@ -1130,30 +1130,37 @@
           const moves = w.document.querySelectorAll('.opt');
           return confirm && moves.length === 3 ? { confirm, moves } : null;
         }, 1500);
-        const phoneRoot = w.document.getElementById('root');
+        const phoneDoc = w.document.scrollingElement;
+        // The page is allowed to scroll now, so a small phone has to be able to
+        // scroll down to Confirm, and must never scroll sideways.
+        const pageScrolls = w.getComputedStyle(w.document.body).overflowY !== 'hidden';
+        const noSideScroll = phoneDoc.scrollWidth <= w.innerWidth + 1;
+        const confirmBefore = turnReady ? turnReady.confirm.getBoundingClientRect().bottom : null;
+        w.scrollTo(0, phoneDoc.scrollHeight);
         const confirmBox = turnReady ? turnReady.confirm.getBoundingClientRect() : null;
-        // The selected card pops up, so its own top is a second row height.
-        const cardRows = dealt
-          ? new Set(dealt.map((c) => Math.round(c.getBoundingClientRect().top))).size
-          : 0;
         log(
-          'a full turn fits a small phone with Confirm on screen',
+          'a small phone can scroll down to Confirm, and only downwards',
           Boolean(turnReady) &&
-            cardRows <= 2 &&
-            phoneRoot.scrollHeight <= phoneRoot.clientHeight + 1 &&
+            pageScrolls &&
+            noSideScroll &&
             confirmBox !== null &&
-            confirmBox.bottom <= w.innerHeight + 0.5 &&
-            w.document.scrollingElement.scrollHeight <= w.innerHeight + 1,
+            confirmBox.top >= -0.5 &&
+            confirmBox.bottom <= w.innerHeight + 0.5,
           turnReady
-            ? phoneRoot.scrollHeight +
-              '/' +
-              phoneRoot.clientHeight +
-              ' px of turn, Confirm ends ' +
+            ? 'Confirm ' +
+              Math.round(Math.min(confirmBefore, w.innerHeight)) +
+              ' -> ' +
               Math.round(confirmBox.bottom) +
               ' of ' +
-              w.innerHeight
+              w.innerHeight +
+              ', page ' +
+              phoneDoc.scrollHeight +
+              ' tall, ' +
+              phoneDoc.scrollWidth +
+              ' wide'
             : 'no move list or Confirm on the turn screen'
         );
+        w.scrollTo(0, 0);
 
         log(
           'the phone names the marble colour it is playing',
