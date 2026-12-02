@@ -12,7 +12,7 @@ import {
   setSelection,
   setPaused,
 } from '../shared/engine.js';
-import { findSplitAlloc, hasAnyMove } from '../shared/rules.js';
+import { findSplitAlloc, hasAnyMove, planForward } from '../shared/rules.js';
 import { restorableSeat } from '../shared/seats.js';
 
 function rng(seed) {
@@ -103,9 +103,9 @@ function playGame(count, seed) {
     throw new Error(`capture counter mismatch: ${counted} on players, ${stats.captures} in events`);
   }
   for (const p of game.players) {
-    const done = p.marbles.filter((m) => m.zone === 'done').length;
-    if (done === 4 && !p.finished) throw new Error('four home marbles but player is not finished');
-    if (p.finished && done !== 4) throw new Error('finished player without four home marbles');
+    const parked = p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length;
+    if (parked === 4 && !p.finished) throw new Error('four home marbles but player is not finished');
+    if (p.finished && parked !== 4) throw new Error('finished player without four home marbles');
   }
   return { stats, handNumber: game.handNumber, winner: game.winnerTeam };
 }
@@ -205,4 +205,48 @@ if (JSON.stringify(held.players.map((p) => p.marbles.map((m) => m.zone))) !== be
   throw new Error('pausing moved marbles');
 }
 console.log('phases        : deal, pause and the 7 target rule passed');
+
+// Home is the four-hole row: parking the last free marble wins the row, and a
+// marble may run past parked ones to reach the free hole.
+const homing = createGame(4, ['A', 'B', 'C', 'D']);
+finishDealing(homing);
+const T = homing.trackLength;
+for (const player of homing.players) {
+  for (const marble of player.marbles) {
+    marble.zone = 'base';
+    marble.p = -1;
+  }
+}
+const me = homing.players[0];
+me.marbles[0].zone = 'home';
+me.marbles[0].p = T;
+me.marbles[1].zone = 'home';
+me.marbles[1].p = T + 1;
+me.marbles[2].zone = 'done';
+me.marbles[2].p = T + 3;
+me.marbles[3].zone = 'track';
+me.marbles[3].p = T - 1;
+homing.turnSeat = 0;
+homing.hands[0] = [{ id: 'X3', rank: '3', suit: 'S' }];
+// Only the second hole is free: two steps land on a parked marble, four on the
+// deepest one, and three run past both into the gap.
+if (planForward(homing, 0, me.marbles[3], 2)) {
+  throw new Error('a marble was allowed to land on an occupied home hole');
+}
+if (planForward(homing, 0, me.marbles[3], 4)) {
+  throw new Error('a marble was allowed to land on the deepest home hole twice');
+}
+if (!planForward(homing, 0, me.marbles[3], 3)) {
+  throw new Error('a marble could not run past parked marbles into the last free hole');
+}
+const homeWin = playOption(homing, 0, 0, `step:${me.marbles[3].id}:3`);
+if (!homeWin.ok) throw new Error('the winning home move was rejected: ' + homeWin.error);
+if (!me.finished) throw new Error('all four home holes filled but the player is not finished');
+if (!me.marbles.every((m) => m.zone === 'home' || m.zone === 'done')) {
+  throw new Error('a winning row left a marble out of home');
+}
+if (me.marbles.filter((m) => m.p === T + 3).length !== 1) {
+  throw new Error('the last home hole is shared by two marbles');
+}
+console.log('home row      : four holes filled is a win, passing parked marbles allowed');
 console.log('OK engine simulation passed');

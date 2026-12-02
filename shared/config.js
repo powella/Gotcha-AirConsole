@@ -1,7 +1,9 @@
 // Shared configuration for Gotcha! The Card & Marble Game.
 
 export const MARBLES = 4; // marbles per player
-export const HOME_HOLES = 4; // private home row holes, the 4th is the home gate
+// Four private home-row holes. A marble is home once it parks in one, and a
+// player is home once all four holes hold one marble each.
+export const HOME_HOLES = 4;
 // Every player owns an equal 18 hole stretch of the perimeter: 72 holes with
 // four players, 108 with six. Eighteen holes keeps the big cards (K, Q, J) from
 // lapping a player's section too quickly.

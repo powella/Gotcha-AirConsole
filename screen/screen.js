@@ -140,7 +140,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-02 credits';
+const BUILD = '2026-12-02 home row';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -434,12 +434,18 @@ const SFX = {
   turn: () => tone(660, 0.07, { gain: 0.03 }),
 };
 
+// A marble is Home once it parks in any of the four home-row holes; the deepest
+// hole is simply the last of them, so four marbles parked is the win.
+function homeCount(player) {
+  return player.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length;
+}
+
 // Sound follows the table, not the phone: captures, swaps, marbles coming home
 // and the turn passing are audible from across the room.
 function tableSounds() {
   if (!game) return;
   for (const player of game.players) {
-    const home = player.marbles.filter((m) => m.zone === 'done').length;
+    const home = homeCount(player);
     if (home > (prevHome[player.seat] || 0)) SFX.home();
     prevHome[player.seat] = home;
   }
@@ -1239,7 +1245,7 @@ function statRows() {
     .sort((a, b) => (a.team === team ? 0 : 1) - (b.team === team ? 0 : 1) || a.seat - b.seat);
   return order
     .map((player) => {
-      const home = player.marbles.filter((m) => m.zone === 'done').length;
+      const home = homeCount(player);
       return (
         `<div class="stat-row ${player.team === team ? 'won' : ''}">` +
         `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
@@ -2370,7 +2376,7 @@ function drawMarbles(now) {
         const list = buckets.get(cell) || [marble.id];
         offset = stackingOffset(list, list.indexOf(marble.id));
       }
-      const r = marble.zone === 'done' ? board.holeRadius * 0.6 : board.marbleRadius;
+      const r = board.marbleRadius;
       const x = pos.x + offset.x;
       const y = pos.y + offset.y;
       const isFocus = focused === marble.id;
@@ -2683,7 +2689,7 @@ function updatePanel() {
 
   panelPlayers.innerHTML = game.players
     .map((player) => {
-      const home = player.marbles.filter((m) => m.zone === 'done').length;
+      const home = homeCount(player);
       const dots = Array.from({ length: 4 }, (_, i) => `<span class="dot ${i < home ? 'on' : ''}"></span>`).join('');
       const assist = player.assist !== null ? ` &rarr; ${escapeHtml(game.players[player.assist].name)}` : '';
       return (

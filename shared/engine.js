@@ -300,10 +300,13 @@ function finishPlayer(g, player) {
   }
 }
 
+// Home is the four-hole row itself: a marble is home as soon as it parks in a
+// hole, and a player is home once all four holes are filled. Holes hold one
+// marble each, so four marbles in the row is exactly four holes filled.
 function checkPlayerDone(g, controlSeat) {
   const player = g.players[controlSeat];
   if (!player || player.finished) return;
-  if (player.marbles.every((m) => m.zone === 'done')) finishPlayer(g, player);
+  if (player.marbles.every((m) => m.zone === 'home' || m.zone === 'done')) finishPlayer(g, player);
 }
 
 // ---------------------------------------------------------------- actions
@@ -538,7 +541,7 @@ export function publicView(g) {
       name: p.name,
       team: p.team,
       finished: p.finished,
-      home: p.marbles.filter((m) => m.zone === 'done').length,
+      home: p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length,
       base: p.marbles.filter((m) => m.zone === 'base').length,
       onTrack: p.marbles.filter((m) => m.zone === 'track').length,
       inHomeRow: p.marbles.filter((m) => m.zone === 'home').length,

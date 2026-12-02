@@ -229,11 +229,9 @@ export function positionOf(board, seat, marbleIdx, zone, p) {
     return { x: slot.x, y: slot.y };
   }
   if (zone === 'done') {
+    // The deepest hole is one more parking spot, so the marble sits in it.
     const gate = board.homes[seat][HOME_HOLES - 1];
-    const spread = Math.max(6, board.holeRadius * 0.7);
-    const ox = marbleIdx % 2 === 0 ? -spread : spread;
-    const oy = marbleIdx < 2 ? -spread : spread;
-    return { x: gate.x + ox, y: gate.y + oy };
+    return { x: gate.x, y: gate.y };
   }
   if (zone === 'home') {
     const hole = board.homes[seat][Math.max(0, Math.min(HOME_HOLES - 1, p - board.trackLength))];

@@ -37,7 +37,9 @@ export function trackOccupancy(g) {
 function ownHomePositions(g, seat) {
   const set = new Set();
   for (const marble of g.players[seat].marbles) {
-    if (marble.zone === 'home') set.add(marble.p);
+    // Every parked marble holds its hole, the deepest one included, so two
+    // marbles never share a home hole.
+    if (marble.zone === 'home' || marble.zone === 'done') set.add(marble.p);
   }
   return set;
 }
@@ -64,7 +66,9 @@ export function planForward(g, ownerSeat, marble, steps, opts = {}) {
     if (q > goal) return null; // cannot overshoot the home gate, exact counts only
 
     if (q >= T) {
-      if (homeOwned.has(q)) return null; // no passing over or landing on own home marbles
+      // Parked marbles are not a wall: a marble may run past them to reach a
+      // free hole further in, but it may not land on one.
+      if (k === steps && homeOwned.has(q)) return null;
       path.push({ zone: 'home', p: q });
       if (k === steps && q === goal) path.push({ zone: 'done', p: q });
     } else {

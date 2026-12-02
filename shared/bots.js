@@ -115,7 +115,7 @@ function scoreSplit(g, seat, controlSeat, style) {
       score += style.capture + Math.max(0, victim.marble.p) * style.progress;
     }
     const end = plan.path[plan.path.length - 1];
-    if (end.zone === 'done') score += style.home;
+    if (end.zone === 'done' || end.zone === 'home') score += style.home;
     applyPlanToSim(sim, plan);
   }
   return { score: Math.max(0.1, score), friendly: !safe, alloc };
@@ -155,8 +155,7 @@ export function scoreOption(g, seat, controlSeat, option, style) {
   }
 
   const end = plan.path[plan.path.length - 1];
-  if (end.zone === 'done') score += style.home;
-  else if (end.zone === 'home') score += 3;
+  if (end.zone === 'done' || end.zone === 'home') score += style.home;
   else score -= threatCount(g, controlSeat, end.p) * style.risk;
   if (option.type === 'exit') score += style.exit;
 

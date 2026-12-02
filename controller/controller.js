@@ -674,15 +674,16 @@ function helpHtml() {
     `<li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble. ` +
     `Base and home-row marbles are safe.</li>` +
     `<li>A <b>4</b> only goes backwards, and home-row marbles are immune.</li>` +
-    `<li>You can never land on, or jump over, one of your own marbles.</li>` +
+    `<li>On the track you can never land on, or jump over, one of your own marbles.</li>` +
     `</ul>` +
     `<h3>Gotchas &amp; the home row</h3>` +
     `<ul>` +
     `<li>Land exactly on a rival and it goes back to base &mdash; that is a <b>Gotcha</b>. Passing over does nothing.</li>` +
     `<li>Coming out of base knocks a rival off your start spot; your own marble is never knocked, ` +
     `so move it on before a Get-Out can use the spot.</li>` +
-    `<li>A full lap leads into your private four-hole home row; the last hole is the gate.</li>` +
-    `<li>Counts must be exact, and a marble at the gate is Home for good.</li>` +
+    `<li>A full lap leads into your private four-hole home row. Park one marble in every hole and ` +
+    `you are Home &mdash; one marble per hole.</li>` +
+    `<li>Counts must be exact to reach a home hole, and a parked marble stays home for good.</li>` +
     `</ul>` +
     `<h3>Toss &amp; mercy</h3>` +
     `<ul>` +
