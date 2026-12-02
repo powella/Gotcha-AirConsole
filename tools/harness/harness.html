@@ -1162,6 +1162,40 @@
         );
         w.scrollTo(0, 0);
 
+        // Pinned bar: on a short window the page has to scroll, and the player's
+        // colour must not leave the top of the screen while it does.
+        const phoneFrame = document.getElementById('phone');
+        const savedPhoneHeight = phoneFrame.style.height;
+        phoneFrame.style.height = '480px';
+        await new Promise((r) => setTimeout(r, 250));
+        w.scrollTo(0, w.document.scrollingElement.scrollHeight);
+        await new Promise((r) => setTimeout(r, 250));
+        const pinnedBar = w.document.querySelector('.topbar');
+        const pinnedSwatch = w.document.querySelector('.me-swatch');
+        const pinnedRect = pinnedBar ? pinnedBar.getBoundingClientRect() : null;
+        const pinnedSwatchRect = pinnedSwatch ? pinnedSwatch.getBoundingClientRect() : null;
+        log(
+          'the colour bar stays on screen while the page scrolls',
+          pinnedRect !== null &&
+            Math.abs(pinnedRect.top) <= 8 &&
+            pinnedSwatchRect !== null &&
+            pinnedSwatchRect.top >= 0 &&
+            pinnedSwatchRect.bottom <= w.innerHeight,
+          pinnedRect
+            ? 'scrolled ' +
+              Math.round(w.scrollY) +
+              ' of a ' +
+              Math.round(w.document.scrollingElement.scrollHeight) +
+              ' tall page, bar top ' +
+              Math.round(pinnedRect.top) +
+              ' of ' +
+              Math.round(w.innerHeight)
+            : 'no top bar on the turn screen'
+        );
+        w.scrollTo(0, 0);
+        phoneFrame.style.height = savedPhoneHeight || '620px';
+        await new Promise((r) => setTimeout(r, 200));
+
         log(
           'the phone names the marble colour it is playing',
           /RED marbles/i.test(w.document.querySelector('.topbar .sub').innerText) &&

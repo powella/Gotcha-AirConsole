@@ -36,7 +36,9 @@ body {
      created with setup_document: false, so nothing locks the document and a
      long hand or a big phone's line height is never clipped. */
   overscroll-behavior-y: contain;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden would make the body a scroll container and the
+     sticky top bar would never stick. */
+  overflow-x: clip;
 }
 
 /* The player's colour runs along the top edge of every screen, matching the
@@ -71,6 +73,11 @@ body::before {
 }
 
 .topbar {
+  /* Stays at the top of the page while the rest scrolls, so the player's
+     colour and name never leave the screen. Sits below the colour stripe. */
+  position: sticky;
+  top: 5px;
+  z-index: 6;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
