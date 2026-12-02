@@ -6,6 +6,9 @@ const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
 const root = document.getElementById('root');
 
 const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
+// The same colours the board paints. Naming them on the phone is what turns a
+// dot beside a nickname into "these are my marbles".
+const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'];
 const SUIT_SYMBOL = { S: '\u2660', H: '\u2665', D: '\u2666', C: '\u2663' };
 
 let airconsole = null;
@@ -296,14 +299,22 @@ function soundButton() {
 
 function topbar(badge, isTurn) {
   if (!you) return '';
-  const partner =
+  const colour = COLOR_NAMES[(you.seat || 0) % COLOR_NAMES.length];
+  // The colour is the player's identity at the table, so it is spelled out
+  // next to the nameplated swatch rather than left as a bare dot.
+  const sub =
     you.controlSeat !== null && you.controlSeat !== you.seat
-      ? `<div class="sub">Playing ${escapeHtml(you.controlName || '')}'s marbles</div>`
-      : `<div class="sub">Team ${you.team + 1}${you.mercy ? ' &middot; mercy get-out' : ''}</div>`;
+      ? `<span class="me-colour">${colour}</span> &middot; playing ${escapeHtml(
+          you.controlName || ''
+        )}'s marbles`
+      : `<span class="me-colour">${colour}</span> marbles &middot; Team ${you.team + 1}${
+          you.mercy ? ' &middot; mercy get-out' : ''
+        }`;
   return (
     `<div class="topbar">` +
-    `<span class="chip" style="width:12px;height:12px;border-radius:50%;background:${colorOf(you.seat)}"></span>` +
-    `<div><div class="me">${escapeHtml(you.name)}</div>${partner}</div>` +
+    `<span class="me-swatch" aria-hidden="true"></span>` +
+    `<div class="me-text"><div class="me">${escapeHtml(you.name)}</div>` +
+    `<div class="sub">${sub}</div></div>` +
     `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
     soundButton() +
     `<button class="help-btn pause-btn" data-act="pause" aria-label="${
@@ -427,7 +438,7 @@ function jackHtml(cardEntry) {
 
   return (
     modes +
-    `<div class="section-title">Step 1 &middot; Select your marble</div><div class="options">${picks}</div>` +
+    `<div class="section-title">Step 1 &middot; Select your marble</div><div class="swap-grid">${picks}</div>` +
     targets
   );
 }
@@ -492,7 +503,7 @@ function renderTurn() {
     (you.needAssistChoice ? assistHtml() : '') +
     (you.canToss
       ? `<div class="no-moves">No legal moves available with these cards</div>`
-      : `<div class="section-title">Your hand</div>`) +
+      : `<div class="section-title"><span class="title-dot"></span>Your hand</div>`) +
     // The hand stays on screen when it is locked, so the player can study what
     // they are about to throw away; only the muted styling says "not playable".
     `<div class="hand ${sel.cardIdx !== null && !you.canToss ? 'has-selection' : ''} ${you.canToss ? 'locked' : ''}" style="--focus:${colorOf(you.seat)}">${hand}</div>` +
@@ -524,7 +535,7 @@ function handOnlyHtml(label) {
     .map((card, idx) => cardHtml(card, idx, { readonly: true, playable: true }))
     .join('');
   return (
-    `<div class="section-title">${escapeHtml(label || 'Your hand')}</div>` +
+    `<div class="section-title"><span class="title-dot"></span>${escapeHtml(label || 'Your hand')}</div>` +
     `<div class="hand readonly" style="--focus:${colorOf(you.seat)}">${cards}</div>`
   );
 }
@@ -846,9 +857,10 @@ function renderLobby() {
   const rows = humans
     .map(
       (p) =>
-        `<div class="lobby-row ${p.ready ? 'ready' : ''}">` +
+        `<div class="lobby-row ${p.ready ? 'ready' : ''} ${p.seat === you.seat ? 'you' : ''}">` +
         `<span class="chip" style="background:${colorOf(p.seat)}"></span>` +
         `<span class="name">${escapeHtml(p.name)}${p.master ? ' &middot; host' : ''}</span>` +
+        (p.seat === you.seat ? '<span class="tag-you">you</span>' : '') +
         `<span class="state">${p.ready ? 'Ready' : 'Waiting'}</span></div>`
     )
     .join('');
@@ -926,6 +938,10 @@ function renderOver() {
 }
 
 function render() {
+  // Every screen carries the player's colour: the stripe along the top edge and
+  // the nameplate both read --me, and it is kept current across state pushes.
+  if (you) document.documentElement.style.setProperty('--me', colorOf(you.seat));
+  else document.documentElement.style.removeProperty('--me');
   if (notice) {
     renderNotice();
     return;

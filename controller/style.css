@@ -25,22 +25,43 @@
 
 html,
 body {
+  height: 100%;
   margin: 0;
-  min-height: 100%;
   background:
     radial-gradient(120% 60% at 50% 0%, #17202d 0%, #0a0e15 55%),
     var(--bg);
   color: var(--text);
   font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
   overscroll-behavior: none;
+  /* AirConsole hands the phone a fixed window and does not let the page
+     scroll, so every screen has to fit the height it is given. */
+  overflow: hidden;
+}
+
+/* The player's colour runs along the top edge of every screen, matching the
+   marbles they move on the TV. Set from render(). */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 5px;
+  background: var(--me, transparent);
+  z-index: 9;
+  pointer-events: none;
 }
 
 #root {
-  min-height: 100vh;
-  padding: 12px 12px 24px;
+  height: 100%;
+  padding: 12px 10px 10px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  /* A last-resort scroll for an unusually tall picker; the confirm button is
+     pinned above it, so a turn can always be finished. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 .loading {
@@ -52,13 +73,47 @@ body {
 }
 
 .topbar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 9px 11px;
   border-radius: 12px;
   background: #111823;
   border: 1px solid var(--line);
+  /* A full-height edge in the player's colour, brighter than a dot. */
+  border-left: 5px solid var(--me, var(--line));
+}
+
+/* The nameplate swatch: a marble-sized disc ringed in white, so it reads as
+   "this colour is yours" instead of decoration. */
+.me-swatch {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--me, var(--gold));
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 3px var(--me, var(--gold)), 0 0 16px -2px var(--me, var(--gold));
+}
+
+.me-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.me-text .me,
+.me-text .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.me-colour {
+  color: var(--me, var(--gold));
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
 }
 
 .topbar .me {
@@ -91,12 +146,23 @@ body {
 }
 
 .section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 1.8px;
   text-transform: uppercase;
   color: #a3b6cf;
   margin: 6px 2px -1px;
+}
+
+.title-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--me, var(--gold));
 }
 
 /* All seven split steps placed: the counter itself says "go". */
@@ -122,17 +188,29 @@ body {
 }
 
 .hand {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  /* Room for the selected card's pop and halo at either edge. */
-  padding: 0 6px;
+  /* One row, however many cards this hand holds. Two rows of cards is what
+     pushed Confirm off the bottom of a small phone. */
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  gap: clamp(4px, 1.4vw, 8px);
+  /* Room for the selected card's pop and halo: below it, the title above; at
+     either edge, the card's own glow. */
+  padding: 16px 3px 0;
+}
+
+.hand .card {
+  flex: 1 1 0;
+  min-width: 0;
+  /* A tablet should not turn five cards into posters. */
+  max-width: 88px;
 }
 
 .preview {
   display: flex;
   flex-direction: column;
-  height: 158px;
+  height: clamp(64px, 15vh, 158px);
   border-radius: 12px;
   border: 1px solid var(--line);
   background: radial-gradient(120% 120% at 50% 0%, #17202d 0%, #0b111a 72%);
@@ -158,6 +236,7 @@ body {
 .card {
   position: relative;
   aspect-ratio: 2 / 3;
+  height: auto;
   border-radius: 10px;
   background: var(--card);
   color: #14181f;
@@ -183,12 +262,12 @@ body {
 }
 
 .card .rank {
-  font-size: 26px;
+  font-size: clamp(18px, 6.2vw, 26px);
   line-height: 1;
 }
 
 .card .suit {
-  font-size: 20px;
+  font-size: clamp(15px, 5.2vw, 20px);
   line-height: 1.1;
 }
 
@@ -197,7 +276,7 @@ body {
 }
 
 .card.joker .rank {
-  font-size: 15px;
+  font-size: clamp(10px, 3.4vw, 15px);
   letter-spacing: 1px;
 }
 
@@ -381,13 +460,30 @@ body {
   opacity: 0.35;
 }
 
+/* The four marble picks sit two-up: four full-width rows are taller than a
+   small phone can show without scrolling, and a swap needs both steps. */
+.swap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.swap-grid .swap-pick {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.swap-grid .swap-pick .why {
+  font-size: 10.5px;
+}
+
 .swap-pick {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 58px;
-  padding: 12px 14px;
+  min-height: 48px;
+  padding: 9px 12px;
   border-radius: 13px;
   border: 1px solid var(--line);
   background: #131b26;
@@ -754,6 +850,9 @@ body {
 /* ---------------------------------------------------------------- game over */
 
 .over {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   padding: 16px 2px 10px;
   text-align: center;
 }
@@ -1220,4 +1319,176 @@ body {
   text-align: left;
   font-size: 10.5px;
   letter-spacing: 0.06em;
+}
+
+/* Your own row in the lobby list is the colour you will be moving. */
+.lobby-row.you {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: #131c28;
+}
+
+.tag-you {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--me, var(--gold));
+  color: #0b1017;
+  font-family: var(--display);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* -------------------------------------------------------------- phone fit */
+
+/* AirConsole's window is fixed and does not scroll. The action a turn needs is
+   pinned to the bottom edge, and the pickers above it shrink to fit instead. */
+.primary,
+.toss,
+.ready-btn,
+.rematch-btn {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 4;
+  margin-top: auto;
+}
+
+/* Feedback floats above the pinned button rather than over it. */
+.error {
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Short phones (iPhone 6S class) and narrow ones lose padding, not controls. */
+@media (max-height: 740px), (max-width: 380px) {
+  #root {
+    gap: 6px;
+    padding: 9px 8px 8px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .topbar {
+    padding: 7px 9px;
+    gap: 8px;
+    border-left-width: 4px;
+  }
+  .me-swatch {
+    width: 28px;
+    height: 28px;
+    border-width: 2px;
+    box-shadow: 0 0 0 2px var(--me, var(--gold));
+  }
+  .topbar .me {
+    font-size: 14px;
+  }
+  .topbar .sub {
+    font-size: 11px;
+  }
+  .help-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+  }
+  .section-title {
+    margin: 2px 2px -3px;
+    font-size: 11px;
+  }
+  .preview {
+    height: 64px;
+  }
+  .hand {
+    padding-top: 14px;
+  }
+  .preview-tag {
+    padding: 4px 8px 0;
+    font-size: 8px;
+  }
+  .opt {
+    padding: 11px 12px;
+    font-size: 15px;
+  }
+  .jack-btn {
+    min-height: 48px;
+    font-size: 13px;
+  }
+  .swap-pick,
+  .swap-target {
+    min-height: 42px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+  .swap-grid {
+    gap: 5px;
+  }
+  .split-row {
+    padding: 8px 10px;
+  }
+  .stepper button {
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+  }
+  .stepper .value {
+    font-size: 19px;
+  }
+  .primary {
+    min-height: 52px;
+    padding: 14px;
+    font-size: 18px;
+  }
+  .toss {
+    padding: 13px;
+    font-size: 15px;
+  }
+  .ready-btn {
+    min-height: 54px;
+    font-size: 17px;
+  }
+  .lobby-row {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .lobby-board {
+    padding: 10px 12px;
+  }
+  .over {
+    padding: 10px 2px 6px;
+  }
+  .over h2 {
+    margin: 6px 0 2px;
+    font-size: 20px;
+  }
+  .over-place {
+    margin-bottom: 10px;
+  }
+  .over-row {
+    padding: 6px 9px;
+  }
+}
+
+/* 320-wide hands: the fifth and sixth card still have to be tappable, and the
+   swap picker still has to show both of its steps without scrolling. */
+@media (max-width: 340px) {
+  .hand {
+    gap: 3px;
+    padding-top: 12px;
+  }
+  .help-btn {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+  .topbar {
+    gap: 6px;
+  }
+  /* A disabled marble already reads as unavailable at this width. */
+  .swap-grid .swap-pick .why {
+    display: none;
+  }
+  .swap-pick,
+  .swap-target {
+    min-height: 40px;
+  }
+  .section-title {
+    margin: 2px 2px -3px;
+  }
 }

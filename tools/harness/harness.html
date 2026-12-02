@@ -1090,6 +1090,79 @@
           waitingHand ? waitingHand.map((c) => c.innerText.replace(/\s+/g, '')).join(' ') : body().slice(0, 90)
         );
 
+        // AirConsole windows do not scroll, so the widest hand the game deals
+        // (six cards) plus a three-move list has to fit with Confirm in reach.
+        const sixHand = [
+          { id: '1S2', rank: '2', suit: 'S' },
+          { id: '1H7', rank: '7', suit: 'H' },
+          { id: '1SK', rank: 'K', suit: 'S' },
+          { id: '1D4', rank: '4', suit: 'D' },
+          { id: '1CQ', rank: 'Q', suit: 'C' },
+          { id: '1S9', rank: '9', suit: 'S' },
+        ];
+        const stepOption = (i) => ({
+          key: 'm' + i,
+          type: 'step',
+          marble: 's0m' + i,
+          label: 'Marble ' + (i + 1) + ' forward 2',
+          short: '2',
+        });
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 0, marbles: [[{ id: 's0m0', zone: 'track', p: 0 }], [], [], []] },
+          you: {
+            ...assistState.you,
+            finished: false,
+            needAssistChoice: false,
+            isTurn: true,
+            hand: sixHand,
+            cards: [{ idx: 0, card: sixHand[0], options: [stepOption(0), stepOption(1), stepOption(2)] }],
+            canToss: false,
+          },
+        });
+        const dealt = await waitFor(() => {
+          const cards = [...w.document.querySelectorAll('.hand .card')];
+          return cards.length === 6 ? cards : null;
+        }, 1500);
+        if (dealt) dealt[0].click();
+        const turnReady = await waitFor(() => {
+          const confirm = w.document.querySelector('.primary');
+          const moves = w.document.querySelectorAll('.opt');
+          return confirm && moves.length === 3 ? { confirm, moves } : null;
+        }, 1500);
+        const phoneRoot = w.document.getElementById('root');
+        const confirmBox = turnReady ? turnReady.confirm.getBoundingClientRect() : null;
+        // The selected card pops up, so its own top is a second row height.
+        const cardRows = dealt
+          ? new Set(dealt.map((c) => Math.round(c.getBoundingClientRect().top))).size
+          : 0;
+        log(
+          'a full turn fits a small phone with Confirm on screen',
+          Boolean(turnReady) &&
+            cardRows <= 2 &&
+            phoneRoot.scrollHeight <= phoneRoot.clientHeight + 1 &&
+            confirmBox !== null &&
+            confirmBox.bottom <= w.innerHeight + 0.5 &&
+            w.document.scrollingElement.scrollHeight <= w.innerHeight + 1,
+          turnReady
+            ? phoneRoot.scrollHeight +
+              '/' +
+              phoneRoot.clientHeight +
+              ' px of turn, Confirm ends ' +
+              Math.round(confirmBox.bottom) +
+              ' of ' +
+              w.innerHeight
+            : 'no move list or Confirm on the turn screen'
+        );
+
+        log(
+          'the phone names the marble colour it is playing',
+          /RED marbles/i.test(w.document.querySelector('.topbar .sub').innerText) &&
+            Boolean(w.document.querySelector('.me-swatch')) &&
+            w.getComputedStyle(w.document.querySelector('.me-swatch')).backgroundColor === 'rgb(255, 93, 93)',
+          w.document.querySelector('.topbar .sub').innerText.replace(/\s+/g, ' ').trim()
+        );
+
         // A paused table reaches the phone, and the phone can release it again.
         w.__fire.message(0, {
           t: 'state',
