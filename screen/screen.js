@@ -596,6 +596,19 @@ function musicTarget() {
   return audioMix.musicOn ? Math.max(0.0001, MUSIC_LEVEL * (audioMix.music / 100)) : 0.0001;
 }
 
+// The bus is built shut so an off bed is silent, which means every start has to
+// open it: a voice fading up inside a closed bus is inaudible, and waiting for
+// the master's first mix change to open it left the room in silence until
+// somebody touched a fader or switched the music off and on again.
+function openMusicBus(ac, seconds = MUSIC_FADE) {
+  if (!music.bus) return;
+  const gain = music.bus.gain;
+  const from = Math.max(0.0001, gain.value);
+  gain.cancelScheduledValues(ac.currentTime);
+  gain.setValueAtTime(from, ac.currentTime);
+  gain.exponentialRampToValueAtTime(Math.max(0.0001, musicTarget()), ac.currentTime + seconds);
+}
+
 function musicNodes(ac) {
   if (music.bus) return;
   const bus = ac.createGain();
@@ -603,7 +616,9 @@ function musicNodes(ac) {
   const filter = ac.createBiquadFilter();
   filter.type = 'lowpass';
   filter.frequency.value = 2400;
-  bus.gain.value = 0.0001;
+  // The bus is the mix, not a switch: it is built at the level the room has
+  // chosen, and a bed that is switched off ends at 0.0001 through musicTarget().
+  bus.gain.value = Math.max(0.0001, musicTarget());
   duck.gain.value = 1;
   bus.connect(filter).connect(duck).connect(ac.destination);
   music.bus = bus;
@@ -790,6 +805,7 @@ function startMusic(mode) {
   if (!ac || !mode) return;
   music.mode = mode;
   fadeIn(ac, addVoice(ac, mode), MUSIC_OPEN);
+  openMusicBus(ac, MUSIC_OPEN);
   startMusicTimer();
   musicSchedule();
 }
@@ -804,6 +820,7 @@ function setMusicMode(mode) {
     if (!voice.stopAt) fadeOut(ac, voice, MUSIC_FADE);
   }
   fadeIn(ac, addVoice(ac, mode), MUSIC_FADE);
+  openMusicBus(ac, MUSIC_FADE);
   startMusicTimer();
   musicSchedule();
 }
@@ -824,6 +841,7 @@ function setMusicVibe(id) {
     if (!voice.stopAt) fadeOut(ac, voice, MUSIC_FADE);
   }
   fadeIn(ac, addVoice(ac, music.mode), MUSIC_FADE);
+  openMusicBus(ac, MUSIC_FADE);
   startMusicTimer();
   musicSchedule();
   return true;
