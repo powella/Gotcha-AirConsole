@@ -534,7 +534,9 @@ export function personalView(g, seat) {
   };
 }
 
-export function publicView(g) {
+// `turnLeftMs` is filled in by the screen's own clock: the engine keeps no time,
+// and the acting phone draws the same deadline the TV is showing.
+export function publicView(g, opts = {}) {
   return {
     phase: g.phase,
     count: g.count,
@@ -548,6 +550,7 @@ export function publicView(g) {
     paused: Boolean(g.paused),
     dealing: Boolean(g.dealing),
     dealSeq: g.dealSeq || 0,
+    turnLeftMs: typeof opts.turnLeftMs === 'number' ? opts.turnLeftMs : null,
     players: g.players.map((p) => ({
       seat: p.seat,
       name: p.name,

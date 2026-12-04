@@ -371,6 +371,16 @@
             : 'no clock element'
         );
 
+        // The phones get the same deadline, so a player reading a hand can see
+        // what the TV is counting down.
+        const clockState = lastState(w);
+        const leftInState = clockState && clockState.data.pub.turnLeftMs;
+        log(
+          'the state carries the turn deadline for the phones',
+          typeof leftInState === 'number' && leftInState > 0 && leftInState <= 75000,
+          clockState ? 'turnLeftMs ' + leftInState : 'no state'
+        );
+
         // Pause: the overlay covers the board, every clock stops and a warp well
         // past the deadline must not auto-play the turn.
         const pauseBtn = w.document.getElementById('pause-toggle');
@@ -441,6 +451,12 @@
           'an idle phone is auto-played when the clock runs out',
           Boolean(timedOut),
           (timedOut || ['no timeout in the log']).slice(-2).join(' / ')
+        );
+        log(
+          'the timeout log says the table played the turn',
+          Boolean(timedOut) &&
+            timedOut.some((l) => /ran out of time, so the table played for them/.test(l)),
+          (timedOut || []).slice(-2).join(' / ')
         );
 
         // A phone that comes back from a suspend can arrive with a fresh device
@@ -1182,6 +1198,7 @@
           ],
           log: ['Alice brought every marble home.'],
           marbles: [[], [], [], []],
+          turnLeftMs: null,
         },
         you: {
           seat: 0,
@@ -1249,6 +1266,53 @@
           'the hurry message raises the 10 second toast',
           Boolean(toast) && /10 seconds left/.test(toast.textContent),
           toast ? toast.textContent : 'no toast'
+        );
+
+        // The turn clock: the phone draws the deadline the screen sent and counts
+        // it down itself, so it keeps ticking between state pushes.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 1, turnLeftMs: 40000 },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const clockNode = await waitFor(() => w.document.querySelector('#turn-clock'), 1500);
+        log(
+          'the phone draws the turn deadline in its topbar',
+          Boolean(clockNode) &&
+            /^4[01]s$/.test(clockNode.textContent) &&
+            Boolean(clockNode.closest('.topbar')),
+          clockNode
+            ? clockNode.textContent + ' in ' + (clockNode.closest('.topbar') ? 'the topbar' : 'the page body')
+            : 'no clock on the phone'
+        );
+        // The element is updated in place, so the text it started with is read
+        // now rather than compared against the same live node later.
+        const clockStart = clockNode ? clockNode.textContent : '';
+        const ticked = await waitFor(() => {
+          const el = w.document.querySelector('#turn-clock');
+          return el && el.textContent !== clockStart ? el.textContent : null;
+        }, 2500);
+        log(
+          'the phone clock runs down between state pushes',
+          Boolean(ticked),
+          ticked || 'the countdown never moved'
+        );
+
+        // A paused table has no deadline, so the countdown goes away rather than
+        // freezing on a number that will never change.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 1, paused: true, turnLeftMs: null },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const clockGone = await waitFor(
+          () => (w.document.querySelector('#turn-clock') ? null : 'gone'),
+          1500
+        );
+        log(
+          'a paused table takes the countdown off the phone',
+          Boolean(clockGone),
+          clockGone || 'the clock is still on screen'
         );
 
         // Haptics: the same two patterns the capture feedback uses.

@@ -150,6 +150,47 @@ body::before {
   font-weight: 700;
 }
 
+/* The turn clock, in the topbar so the deadline sits one glance from the hand.
+   Tabular figures keep the pill from twitching as the number counts down. */
+.turn-clock {
+  flex: 0 0 auto;
+  min-width: 38px;
+  padding: 4px 8px;
+  text-align: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #16202e;
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.turn-clock.hurry {
+  border-color: #b3452f;
+  background: #2a1512;
+  color: #ffa98d;
+  animation: clock-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes clock-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* On a narrow phone the countdown and the hand badge together crowd the name,
+   so the badge steps aside: the player's colour and name are what the bar is
+   for, and the hand number is on the waiting and dealing screens anyway. */
+@media (max-width: 380px) {
+  .topbar.timed .badge {
+    display: none;
+  }
+}
+
 .section-title {
   display: flex;
   align-items: center;

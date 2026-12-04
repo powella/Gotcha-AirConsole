@@ -899,7 +899,7 @@ function watchTurn(now) {
     // Stop the clock for this turn first: if the chooser cannot move, the next
     // frame must not fire the timeout again.
     turnEnds = 0;
-    note(game, `${game.players[game.turnSeat].name} ran out of time.`);
+    note(game, `${game.players[game.turnSeat].name} ran out of time, so the table played for them.`);
     pickMove(game.turnSeat);
     sendAll();
     scheduleBots();
@@ -912,6 +912,22 @@ function watchTurn(now) {
       airconsole.message(rec.deviceId, { t: 'hurry', seconds: Math.round(HURRY_MS / 1000) });
     }
   }
+}
+
+// What is left of the acting player's turn, or null when there is no human
+// deadline to show. The phones are sent this with every state, so a player
+// reading a hand sees the same clock the TV does instead of learning about the
+// deadline from a buzz. It arms the clock itself when a message goes out
+// between two frames: a turn resumed from a pause is sent before the next frame
+// runs, and without that the phone would show no countdown until the next move.
+function turnLeftFor(now) {
+  if (!game || game.phase !== 'playing' || game.paused || game.dealing) return null;
+  const rec = seats[game.turnSeat];
+  if (!rec || rec.bot) return null;
+  const at = now > 0 ? now : performance.now();
+  syncTurnClock(at);
+  if (!turnEnds) return null;
+  return Math.max(0, turnEnds - at);
 }
 
 // The countdown is a panel row beside the status, so it never sits over the
@@ -1851,7 +1867,11 @@ function sendStateTo(deviceId) {
   const you = personalView(game, rec.seat);
   you.isMaster = rec.seat === masterSeat();
   you.audio = audioPayload();
-  airconsole.message(deviceId, { t: 'state', pub: publicView(game), you });
+  airconsole.message(deviceId, {
+    t: 'state',
+    pub: publicView(game, { turnLeftMs: turnLeftFor(clockNow) }),
+    you,
+  });
 }
 
 // The lobby is its own little state, so a phone never has to pretend a match
@@ -1885,7 +1905,7 @@ function sendAll() {
   settleBotAssists();
   recordSeries();
   if (game && airconsole) {
-    const pub = publicView(game);
+    const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
     const over = game.phase === 'over';
     const phones = over ? rematchPhones() : [];
     for (const rec of seats.filter(Boolean)) {

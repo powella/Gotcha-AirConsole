@@ -42,6 +42,13 @@ let wasTurn = false;
 // `track` is the music vibe the screen is crossfaded to.
 let audio = { music: 100, sfx: 100, musicOn: true, track: 'calm' };
 let toastTimer = null;
+// The turn clock. The screen sends what was left of the acting player's turn
+// when it built the state; this phone counts down from there, so a player
+// reading a hand can see the deadline without looking away from it.
+let turnLeftMs = null;
+let turnClockBase = 0;
+let turnClockTimer = null;
+const HURRY_MS = 10000;
 
 // ------------------------------------------------------------------ messaging
 
@@ -134,6 +141,7 @@ async function connect() {
       lobby = null;
       you = null;
       wasTurn = false;
+      turnLeftMs = null;
       // Keep asking until a seat opens up; the screen answers with a lobby or
       // game state as soon as one does.
       if (!helloTimer) helloTimer = setInterval(sayHi, 5000);
@@ -157,6 +165,7 @@ async function connect() {
       if (data.lobby.audio) audio = data.lobby.audio;
       notice = null;
       wasTurn = false;
+      turnLeftMs = null;
       sel = { cardIdx: null, cardId: null, key: null };
       alloc = [];
       jackMode = null;
@@ -174,6 +183,9 @@ async function connect() {
       notice = null;
       pub = data.pub;
       you = data.you;
+      // The deadline belongs to this state, so any later tick counts from now.
+      turnLeftMs = typeof data.pub.turnLeftMs === 'number' ? data.pub.turnLeftMs : null;
+      turnClockBase = performance.now();
       if (data.you.audio) audio = data.you.audio;
       if (helloTimer) {
         clearInterval(helloTimer);
@@ -202,6 +214,7 @@ async function connect() {
       helloTimer = null;
     }
   }, 15000);
+  startTurnClock();
   render();
 }
 
@@ -308,6 +321,46 @@ function soundButton() {
   return '<button class="help-btn sound-btn" data-act="sound" aria-label="Sound settings">\u266a</button>';
 }
 
+// ------------------------------------------------------------------ turn clock
+
+function turnLeftNow() {
+  if (turnLeftMs === null) return null;
+  return Math.max(0, turnLeftMs - (performance.now() - turnClockBase));
+}
+
+// The pill sits in the topbar beside the badge, so it is one glance from the
+// hand. Ten seconds out it turns amber and pulses, matching the buzz.
+function clockHtml() {
+  const left = turnLeftNow();
+  if (left === null) return '';
+  const secs = Math.ceil(left / 1000);
+  return (
+    `<span class="turn-clock${left <= HURRY_MS ? ' hurry' : ''}" id="turn-clock" ` +
+    `aria-label="${secs} second${secs === 1 ? '' : 's'} left this turn">${secs}s</span>`
+  );
+}
+
+// A half-second beat keeps the countdown honest without redrawing the screen:
+// only this element changes, so a chosen card and the scroll position survive it.
+function paintTurnClock() {
+  const el = document.getElementById('turn-clock');
+  if (!el) return;
+  const left = turnLeftNow();
+  if (left === null) {
+    el.hidden = true;
+    return;
+  }
+  const secs = Math.ceil(left / 1000);
+  if (el.textContent !== `${secs}s`) el.textContent = `${secs}s`;
+  el.classList.toggle('hurry', left <= HURRY_MS);
+  el.setAttribute('aria-label', `${secs} second${secs === 1 ? '' : 's'} left this turn`);
+}
+
+function startTurnClock() {
+  if (turnClockTimer) return;
+  turnClockTimer = setInterval(paintTurnClock, 500);
+}
+
 function topbar(badge, isTurn) {
   if (!you) return '';
   const colour = COLOR_NAMES[colorIndexFor(you.seat)];
@@ -321,11 +374,16 @@ function topbar(badge, isTurn) {
       : `<span class="me-colour">${colour}</span> marbles &middot; ${escapeHtml(
           teamName(you.team, (pub && pub.count) || 4)
         )}${you.mercy ? ' &middot; mercy get-out' : ''}`;
+  // The clock is drawn before the badge so the deadline sits next to the name.
+  // The bar also says it is carrying one, which is what a narrow screen uses to
+  // drop the hand badge rather than squeeze the player's name.
+  const clock = clockHtml();
   return (
-    `<div class="topbar">` +
+    `<div class="topbar${clock ? ' timed' : ''}">` +
     `<span class="me-swatch" aria-hidden="true"></span>` +
     `<div class="me-text"><div class="me">${escapeHtml(you.name)}</div>` +
     `<div class="sub">${sub}</div></div>` +
+    clock +
     `<div class="badge ${isTurn ? 'turn' : ''}">${badge}</div>` +
     soundButton() +
     `<button class="help-btn pause-btn" data-act="pause" aria-label="${
@@ -673,7 +731,8 @@ function helpHtml() {
     `<h3>Every turn</h3>` +
     `<ul>` +
     `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
-    `<li>75 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
+    `<li>75 seconds a turn, with the clock in your top bar: it turns amber and buzzes with ` +
+    `10 seconds left, then the table plays the turn for you.</li>` +
     `<li>When every player has played or thrown in, a fresh hand is dealt.</li>` +
     `<li>Every seat starts with its first marble already out on its start spot, and three in base.</li>` +
     `</ul>` +
