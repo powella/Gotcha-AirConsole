@@ -847,6 +847,28 @@ body::before {
   color: #1a1405;
 }
 
+/* Swap hands the colour on rather than trading it, so it reads as the quieter
+   of the two lobby actions. */
+.swap-btn {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+  border-radius: 13px;
+  border: 1px solid #2c3a4f;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.swap-btn:active {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
 .lobby-foot {
   padding: 0 6px 8px;
   text-align: center;

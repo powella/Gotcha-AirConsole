@@ -574,7 +574,7 @@
           const dropped = await waitFor(() => (/Master: Noah/.test(status()) ? status() : null), 16000);
           log(
             'a master that goes quiet drops out of the lobby',
-            Boolean(dropped) && /2 phones/.test(dropped) && /Mia offline/i.test(playerList()),
+            Boolean(dropped) && /2 of 4 players/.test(dropped) && /Mia offline/i.test(playerList()),
             (dropped || status()) + ' | ' + playerList()
           );
           const quietLine = await waitFor(
@@ -592,14 +592,45 @@
           const awake = await waitFor(() => (/Master: Mia/.test(status()) ? status() : null), 3000);
           log(
             'the quiet phone is counted again on its next beat',
-            Boolean(awake) && /3 phones/.test(awake),
+            Boolean(awake) && /3 of 4 players/.test(awake),
             awake || status()
           );
 
-          // Two phones pick colours that are neither their seat's own colour
-          // nor each other's, so the match's bot colours can be checked below.
-          w.__fire.message(22, { t: 'color', color: 5 }); // Noah: Orange
-          w.__fire.message(23, { t: 'color', color: 2 }); // Owen: Green
+          // A colour is a seat: Noah moves into the free yellow one, which leaves
+          // blue empty, and Owen's pick of yellow is refused rather than moving
+          // Noah out of it.
+          const lobbySeatOf = (name) => {
+            const all = w.__fire.messages();
+            for (let i = all.length - 1; i >= 0; i -= 1) {
+              const m = all[i];
+              if (m.data && m.data.t === 'lobby') {
+                const h = m.data.lobby.humans.find((x) => x.name === name);
+                return h ? h.seat : null;
+              }
+            }
+            return null;
+          };
+          w.__fire.message(22, { t: 'color', color: 3 }); // Noah: yellow
+          w.__fire.message(23, { t: 'color', color: 3 }); // Owen: refused
+          const moved = await waitFor(
+            () =>
+              lobbySeatOf('Noah') === 3 && lobbySeatOf('Owen') === 2 && lobbySeatOf('Mia') === 0
+                ? true
+                : null,
+            2000
+          );
+          log(
+            'picking a colour moves that phone into the seat, and only that phone',
+            Boolean(moved),
+            'Mia ' + lobbySeatOf('Mia') + ', Owen ' + lobbySeatOf('Owen') + ', Noah ' + lobbySeatOf('Noah')
+          );
+          w.__fire.message(23, { t: 'color', color: 4 }); // not on a four-player board
+          await sleep(250);
+          log(
+            'a colour that is not on the board cannot be picked',
+            lobbySeatOf('Noah') === 3 && lobbySeatOf('Owen') === 2,
+            'Noah ' + lobbySeatOf('Noah') + ', Owen ' + lobbySeatOf('Owen')
+          );
 
           // Two phones ready, the revived master still on Ready: the table waits
           // for her, then starts without her once she falls silent again.
@@ -615,20 +646,27 @@
           const names = started ? started.data.pub.players.map((p) => p.name) : [];
           log(
             'a ready table starts without the phone that went quiet',
-            Boolean(started) && names.length === 4 && names[0] === 'Noah' && names[1] === 'Owen' && names.indexOf('Mia') < 0,
+            Boolean(started) &&
+              names.length === 4 &&
+              names.includes('Noah') &&
+              names.includes('Owen') &&
+              names.indexOf('Mia') < 0,
             names.length ? names.join(', ') : 'still waiting on the quiet master: ' + status()
           );
 
-          // The phones keep the colours they picked and the bots take what is
-          // left, so every marble on the board is a different colour.
-          const colours = started ? started.data.pub.players.map((p) => p.color) : [];
+          // The phones keep the seats they picked and bots stand in the empty
+          // ones, so no player is ever repainted into somebody else's colour.
+          const seatsNow = started ? started.data.pub.players.map((p) => p.seat + ':' + p.color) : [];
+          const botSeats = started
+            ? started.data.pub.players.filter((p) => /^Bot /.test(p.name)).map((p) => p.seat)
+            : [];
           log(
-            'the bots take the colours the phones left rather than their own',
-            colours.length === 4 &&
-              new Set(colours).size === 4 &&
-              colours[0] === 5 &&
-              colours[1] === 2,
-            colours.join(', ') || 'no match'
+            'empty seats are played by bots and no colour is repainted',
+            seatsNow.length === 4 &&
+              seatsNow.every((pair) => pair.split(':')[0] === pair.split(':')[1]) &&
+              botSeats.join(',') === '0,1' &&
+              started.data.pub.players[3].name === 'Noah',
+            seatsNow.join(', ') || 'no match'
           );
         } finally {
           clearInterval(beat);
@@ -667,7 +705,7 @@
         w.__fire.connect(32);
         w.__fire.connect(33);
         w.__fire.connect(34);
-        await waitFor(() => (/4 phones/.test(status()) ? true : null), 3000);
+        await waitFor(() => (/4 of 4 players/.test(status()) ? true : null), 3000);
 
         // Colours belong to the phones, not to the seats: they are picked in the
         // lobby, and the first phone to confirm one keeps it.
@@ -678,49 +716,108 @@
           }
           return null;
         };
-        const seatColour = (seat) => {
+        const seatOf = (name) => {
           const l = latestLobby();
-          const h = l && l.humans.find((p) => p.seat === seat);
-          return h ? h.color : null;
+          const h = l && l.humans.find((p) => p.name === name);
+          return h ? h.seat : null;
         };
 
-        w.__fire.message(34, { t: 'color', color: 4 }); // Dee takes Purple
-        const picked = await waitFor(() => (seatColour(3) === 4 ? true : null), 1500);
-        log('a phone can pick its own colour in the lobby', Boolean(picked), 'Dee ' + seatColour(3));
-
-        // Two phones may want the same colour while neither has confirmed it.
-        w.__fire.message(33, { t: 'color', color: 4 }); // Cy also wants Purple
-        const shared = await waitFor(
-          () => (seatColour(2) === 4 && seatColour(3) === 4 ? true : null),
-          1500
-        );
+        // A colour is a seat. Four phones fill a four-player board, so the two
+        // colours that are not on it are not on offer at all.
+        w.__fire.message(34, { t: 'color', color: 4 }); // Dee: purple is not a seat here
+        await sleep(250);
         log(
-          'two phones may choose one colour before either is ready',
-          Boolean(shared),
-          'Cy ' + seatColour(2) + ', Dee ' + seatColour(3)
+          'a four-player table only allows the four colours on the board',
+          seatOf('Dee') === 3,
+          'Dee seat ' + seatOf('Dee')
         );
 
-        // Ready is the claim: the first phone to press it keeps the colour, and
-        // the other moves to one that is still open.
-        w.__fire.message(33, { t: 'ready', ready: true });
-        const settled = await waitFor(
-          () => (seatColour(2) === 4 && seatColour(3) !== 4 && seatColour(3) !== null ? true : null),
-          2000
-        );
+        // Blue belongs to Cy, and a pick never moves anybody but the phone that
+        // made it.
+        w.__fire.message(34, { t: 'color', color: 2 });
+        await sleep(250);
         log(
-          'the first phone to confirm a colour keeps it and the other moves',
-          Boolean(settled),
-          'Cy ' + seatColour(2) + ', Dee ' + seatColour(3)
+          'a colour another phone is standing in cannot be picked',
+          seatOf('Dee') === 3 && seatOf('Cy') === 2 && seatOf('Ada') === 0,
+          'Ada ' + seatOf('Ada') + ', Cy ' + seatOf('Cy') + ', Dee ' + seatOf('Dee')
         );
 
-        // A colour a ready phone has locked is closed to everybody else.
-        w.__fire.message(34, { t: 'color', color: 4 });
-        await sleep(200);
+        // Swap hands a colour on: Ben readies, Ada gives red up, Cy moves into it,
+        // and Ada comes back as the last phone to Ready with a seat to take.
+        w.__fire.message(32, { t: 'ready', ready: true }); // Ben is set
+        w.__fire.message(31, { t: 'swap' }); // Ada hands red on
+        const parked = await waitFor(() => (seatOf('Ada') === null ? true : null), 1500);
         log(
-          'a colour a ready phone holds cannot be taken',
-          seatColour(3) !== 4,
-          'Dee ' + seatColour(3)
+          'a swap frees the colour and leaves the phone choosing',
+          Boolean(parked),
+          'Ada seat ' + seatOf('Ada')
         );
+        w.__fire.message(33, { t: 'color', color: 0 }); // Cy takes the red Ada left
+        const took = await waitFor(() => (seatOf('Cy') === 0 ? true : null), 1500);
+        log(
+          'the colour a phone swapped away is open to the next phone',
+          Boolean(took),
+          'Cy seat ' + seatOf('Cy')
+        );
+        w.__fire.message(31, { t: 'ready', ready: true }); // Ada takes the last seat
+        const reseated = await waitFor(() => (seatOf('Ada') !== null ? true : null), 1500);
+        log(
+          'the last phone to Ready takes the seat still open',
+          Boolean(reseated),
+          'Ada seat ' + seatOf('Ada')
+        );
+
+        // Extra phones: seven at a six-player table leave one out, and it is told
+        // to join the next match instead of silently losing its colour.
+        for (const id of [35, 36, 37]) w.__fire.connect(id);
+        const leftOut = await waitFor(
+          () =>
+            w
+              .__fire.messages()
+              .slice()
+              .reverse()
+              .find((m) => m.data && m.data.t === 'lobby' && m.deviceId === 37 && m.data.you.seat < 0) || null,
+          3000
+        );
+        const tableLog = (w.document.getElementById('log') || { innerText: '' }).innerText;
+        log(
+          'a phone beyond the last seat is told to wait for the next match',
+          Boolean(leftOut) && /waits for the next match/.test(tableLog),
+          leftOut
+            ? 'device 37 seat ' +
+              leftOut.data.you.seat +
+              ' — ' +
+              tableLog.split('\n').filter((l) => /waits for the next match/.test(l)).slice(-1)[0]
+            : 'no lobby message'
+        );
+        for (const id of [35, 36, 37]) w.__fire.disconnect(id);
+        await sleep(500);
+
+        // The master can hold a four-player table with five phones: the fifth
+        // waits instead of growing the board, and auto-detect takes it back.
+        w.__fire.message(31, { t: 'mode', mode: 'four' });
+        w.__fire.connect(38);
+        const held4 = await waitFor(() => {
+          const l = latestLobby();
+          return l && l.boardSize === 4 && l.humans.length === 4 ? l : null;
+        }, 3000);
+        log(
+          'the master can hold a four-player board with five players',
+          Boolean(held4),
+          'board ' + (held4 ? held4.boardSize : '?') + ', players ' + (held4 ? held4.humans.length : '?')
+        );
+        w.__fire.message(31, { t: 'mode', mode: 'auto' });
+        const grew = await waitFor(() => {
+          const l = latestLobby();
+          return l && l.boardSize === 6 && l.humans.length === 5 ? l : null;
+        }, 3000);
+        log(
+          'auto-detect seats the waiting player when the board grows again',
+          Boolean(grew),
+          'board ' + (grew ? grew.boardSize : '?') + ', players ' + (grew ? grew.humans.length : '?')
+        );
+        w.__fire.disconnect(38);
+        await sleep(500);
 
         for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ready', ready: true });
 
@@ -739,6 +836,11 @@
           'four phones start a match with no bots',
           Boolean(playing) && playing.data.pub.count === 4,
           playing ? 'board ' + playing.data.pub.count + ': ' + playing.data.pub.players.map((p) => p.name).join(', ') : 'no match'
+        );
+        log(
+          'every player stands in the colour they picked',
+          Boolean(playing) && playing.data.pub.players.every((p) => p.color === p.seat),
+          playing ? playing.data.pub.players.map((p) => p.name + ':' + p.color).join(', ') : 'no match'
         );
         if (!playing) {
           clearInterval(beat);
@@ -968,14 +1070,14 @@
         log(
           'any phone can send the table back to the lobby',
           Boolean(lobbyBack) &&
-            /4 phones/.test(lobbyBack) &&
+            /4 of 4 players/.test(lobbyBack) &&
             Boolean(lobbyMsg) &&
             lobbyMsg.data.lobby.humans.length === 4 &&
             lobbyMsg.data.lobby.humans.every((h) => !h.ready),
           (lobbyBack || 'still on the victory screen') +
             ' — ' +
             (lobbyMsg
-              ? lobbyMsg.data.lobby.humans.map((h) => h.name + ':' + h.color).join(', ')
+              ? lobbyMsg.data.lobby.humans.map((h) => h.name + ':' + h.seat).join(', ')
               : 'no lobby message')
         );
 
@@ -1201,8 +1303,9 @@
           vote ? JSON.stringify(vote.data) : 'nothing sent'
         );
 
-        // The lobby's colour picker: six colours, the one this phone is playing
-        // marked, and any colour a ready phone has confirmed closed off.
+        // The lobby's colour picker: a four-player board offers four colours,
+        // the seat this phone is standing in marked, and the seats other phones
+        // hold closed off.
         w.__fire.clear();
         w.__fire.message(0, {
           t: 'lobby',
@@ -1211,55 +1314,94 @@
             boardSize: 4,
             bots: 0,
             humans: [
-              { seat: 0, name: 'Alice', color: 0, ready: false, master: true },
-              { seat: 1, name: 'Bob', color: 4, ready: true, master: false },
-              { seat: 2, name: 'Cy', color: 4, ready: false, master: false },
+              { seat: 0, name: 'Alice', ready: false, master: true },
+              { seat: 1, name: 'Bob', ready: true, master: false },
+              { seat: 2, name: 'Cy', ready: false, master: false },
             ],
           },
           you: {
             seat: 0,
             name: 'Alice',
-            color: 0,
             isMaster: true,
             ready: false,
             series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
           },
         });
-        await waitFor(() => (w.document.querySelectorAll('.colour-opt').length === 6 ? true : null), 1500);
+        await waitFor(() => (w.document.querySelectorAll('.colour-opt').length === 4 ? true : null), 1500);
         const swatches = [...w.document.querySelectorAll('.colour-opt')];
         const mine = swatches.find((b) => b.classList.contains('on'));
         const closed = swatches.filter((b) => b.disabled).map((b) => b.getAttribute('data-color'));
         log(
-          'the lobby offers every colour and closes the ones already confirmed',
-          swatches.length === 6 &&
+          'a four-player lobby offers four colours and closes the seats in use',
+          swatches.length === 4 &&
             Boolean(mine) &&
             mine.getAttribute('data-color') === '0' &&
-            closed.length === 1 &&
-            closed[0] === '4',
+            closed.join('/') === '1/2',
           swatches.map((b) => b.textContent.trim().replace(/\s+/g, ' ')).join(' | ') +
             ' — locked ' +
             closed.join('/')
         );
 
         w.__fire.clear();
+        // Blue is Bob's seat, so its swatch is disabled and a tap sends nothing;
+        // yellow is empty, so the tap moves this phone there.
+        const blue = swatches.find((b) => b.getAttribute('data-color') === '1');
         const yellow = swatches.find((b) => b.getAttribute('data-color') === '3');
-        const red = swatches.find((b) => b.getAttribute('data-color') === '0');
-        if (red) red.click();
-        const sameColour = sentOf('color');
-        // Picking re-renders the lobby, so the swatches are found again before
-        // the next tap. Purple is locked by Bob, so only open colours go through.
+        if (blue) blue.click();
+        const taken = sentOf('color');
         const afterPick = [...w.document.querySelectorAll('.colour-opt')];
         const open = afterPick.find((b) => b.getAttribute('data-color') === '3');
         if (open) open.click();
         else if (yellow) yellow.click();
         const colourSent = await waitFor(() => sentOf('color').slice(-1)[0], 1000);
         log(
-          'a colour that is still open can be picked and is sent to the screen',
+          'a free colour is picked and sent, an occupied one is not',
           Boolean(colourSent) &&
             colourSent.data.color === 3 &&
-            sameColour.length === 1 &&
-            sameColour[0].data.color === 0,
-          'sent ' + JSON.stringify((colourSent && colourSent.data) || null)
+            taken.length === 0,
+          'sent ' + JSON.stringify((colourSent && colourSent.data) || null) + ', taps on blue sent ' + taken.length
+        );
+
+        // A phone with no seat: it either has a colour to pick or it is told the
+        // table is full and it will join the next match.
+        const seatless = (bots) =>
+          w.__fire.message(0, {
+            t: 'lobby',
+            lobby: {
+              mode: 'auto',
+              boardSize: 4,
+              bots,
+              humans: [{ seat: 0, name: 'Alice', ready: true, master: true }],
+            },
+            you: {
+              seat: -1,
+              name: 'Zed',
+              isMaster: false,
+              ready: false,
+              series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+            },
+          });
+        seatless(0);
+        const fullNote = await waitFor(
+          () => (/table is full/i.test(w.document.body.innerText) ? true : null),
+          1500
+        );
+        const notes = () =>
+          [...w.document.querySelectorAll('.waiting')].map((e) => e.innerText.trim()).join(' / ') || 'none';
+        log(
+          'a phone with no seat is told the table is full',
+          Boolean(fullNote) && !w.document.querySelector('.colour-opt.on'),
+          'copy: ' + notes()
+        );
+        seatless(2);
+        const choosing = await waitFor(
+          () => (/No colour yet/i.test(w.document.body.innerText) ? true : null),
+          1500
+        );
+        log(
+          'a phone that swapped its colour away is asked to pick one',
+          Boolean(choosing) && w.document.querySelectorAll('.colour-opt').length === 4,
+          'copy: ' + notes()
         );
 
         // The hand stays visible while an opponent plays: no taps, full cards.

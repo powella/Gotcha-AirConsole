@@ -10,7 +10,6 @@ import {
   handSizeFor,
   teamOf,
   teamName,
-  colorIndexFor,
   startIndexOf,
 } from './config.js';
 
@@ -26,7 +25,7 @@ export function note(g, text) {
   logEvent(g, text);
 }
 
-export function createGame(count, names, colors) {
+export function createGame(count, names) {
   const trackLength = trackLengthFor(count);
   const players = [];
   for (let seat = 0; seat < count; seat += 1) {
@@ -37,8 +36,9 @@ export function createGame(count, names, colors) {
     players.push({
       seat,
       name: (names && names[seat]) || `Player ${seat + 1}`,
-      // The colour this player picked in the lobby, defaulting to the seat's own.
-      color: colorIndexFor(colors && colors[seat] !== undefined ? colors[seat] : seat),
+      // A player's colour is the seat they stand in: the lobby hands out
+      // positions, so picking red puts a phone in the red seat.
+      color: seat,
       team: teamOf(seat),
       startIndex: startIndexOf(seat, count, trackLength),
       marbles,
@@ -307,7 +307,7 @@ function finishPlayer(g, player) {
   if (teamPlayers.every((p) => p.finished)) {
     g.phase = 'over';
     g.winnerTeam = player.team;
-    logEvent(g, `${teamName(player.team, g.count, g.players.map((p) => p.color))} win the game!`);
+    logEvent(g, `${teamName(player.team, g.count)} win the game!`);
   }
 }
 

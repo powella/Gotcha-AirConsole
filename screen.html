@@ -23,7 +23,7 @@
           <div class="pause-card">
             <div class="pause-kicker">Gotcha! &middot; the card &amp; marble game</div>
             <h2>PAUSED</h2>
-            <p>Clocks, bots and hands are on hold. Any phone can resume, or press <b>P</b>.</p>
+            <p>Clocks, bots and hands are on hold. Any player can resume, or press <b>P</b>.</p>
             <button id="pause-resume" class="gold">RESUME</button>
           </div>
         </div>
@@ -63,7 +63,7 @@
           <ul>
             <li>One card a turn: move a marble, and land on a rival to send it back to base.</li>
             <li>A, K and Jokers get you out; J swaps, 7 splits seven steps, 4 backs up.</li>
-            <li>First team with all eight marbles home wins.</li>
+            <li>First team to park every marble it owns in a home hole wins.</li>
           </ul>
           <button id="rules-open">Full rules &amp; controls</button>
         </div>
@@ -85,7 +85,8 @@
             <h1 id="rules-title">How to play</h1>
             <p class="rules-goal">
               In Gotcha! The Card &amp; Marble Game, partners sit opposite. Play one card a turn,
-              knock rivals back to base, and be the first team to bring all eight marbles Home.
+              knock rivals back to base, and be the first team to bring every marble it owns Home:
+              eight marbles at a four-player table, twelve at six.
             </p>
           </div>
           <button id="rules-close" class="gold">Back to lobby</button>
@@ -93,12 +94,27 @@
 
         <div class="rules-grid">
           <section class="rules-block">
+            <h2>Before you start</h2>
+            <ul>
+              <li>The first player in is the <b>master</b>. On their phone they pick the board:
+                <b>auto-detect</b> (a four-player table up to four players, six from five), or a fixed
+                <b>4</b> or <b>6</b>. Empty seats are played by bots.</li>
+              <li>Tap a colour to take that place. A colour is a seat, so your pick never moves
+                anyone else's marbles.</li>
+              <li><b>Swap</b> hands your colour to the player who asked for it and sends you back to
+                choosing; tap <b>Ready</b> with no colour and you take the last seat left.</li>
+              <li>Swap only works while another player is still not ready. The last player to tap Ready
+                takes the open seat and starts the match; anyone past the last seat joins the next one.</li>
+            </ul>
+          </section>
+
+          <section class="rules-block">
             <h2>Every turn</h2>
             <ul>
               <li>Tap a card on your phone, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>
               <li>A turn lasts 75 seconds: you get a buzz with 10 seconds left, and the table plays a
                 card for you if the clock runs out.</li>
-              <li>A hand ends when every phone has played or thrown in; then a fresh hand is dealt.</li>
+              <li>A hand ends when every player has played or thrown in; then a fresh hand is dealt.</li>
               <li>Every seat starts with its first marble already out on its start spot, and three in base.</li>
             </ul>
           </section>
@@ -151,18 +167,21 @@
                 Three of those earn a <b>mercy Get-Out</b>: the next hand can use any card as a Get-Out,
                 unless it already holds an A, K or Joker.</li>
               <li>When all four of your marbles are home, pick your partner to <b>back</b> for the rest of the
-                match. The game ends when both of you are home.</li>
+                match. Your team is home once every seat on it has finished: two seats at a four-player
+                table, three at six.</li>
+              <li>After the last marble every player votes on a rematch, and the first team to win three
+                matches takes the series.</li>
             </ul>
           </section>
 
           <section class="rules-block">
             <h2>On the phone</h2>
             <ul>
-              <li>The <b>?</b> button on every phone opens this same sheet.</li>
+              <li>The <b>?</b> button on every controller opens this same sheet.</li>
               <li>Your move preview is private: only your phone draws the path.</li>
               <li>A Jack asks <b>Move 11</b> or <b>Swap</b> first; a 7 uses &minus; and + per marble, then
                 Confirm.</li>
-              <li>The first phone to join is the master and picks a 4 or 6 player board; empty seats are
+              <li>The first player to join is the master and picks a 4 or 6 player board; empty seats are
                 filled by bots.</li>
             </ul>
           </section>

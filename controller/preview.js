@@ -47,10 +47,7 @@ function pathPoints(board, marbles, option) {
 // state: { count, marbles, seat, color, chosen, options }
 export function drawPreview(canvas, state) {
   if (!canvas || !state) return;
-  const { count = 4, marbles = [], seat = 0, color = '#ffe93f', colors = null } = state;
-  // Rivals are drawn in the colours their phones picked, which are not always
-  // the colours of their seats.
-  const colorAt = (s) => colorFor(Array.isArray(colors) && Number.isInteger(colors[s]) ? colors[s] : s);
+  const { count = 4, marbles = [], seat = 0, color = '#ffe93f' } = state;
   const options = (state.options || []).filter((option) => option && option.path && option.path.length);
   const swap = state.chosen && state.chosen.type === 'swap' ? state.chosen : null;
   const chosen = swap ? null : state.chosen || null;
@@ -127,7 +124,7 @@ export function drawPreview(canvas, state) {
       // Every marble is public on the TV, so the private view shows them all;
       // rivals keep their own seat colour so the trail is easy to judge.
       c.globalAlpha = s === seat ? 0.9 : 0.55;
-      c.fillStyle = s === seat ? color : colorAt(s);
+      c.fillStyle = s === seat ? color : colorFor(s);
       c.fill();
     });
   });

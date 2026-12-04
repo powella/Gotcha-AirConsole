@@ -198,26 +198,10 @@ function rgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-// The colour a seat is playing: the one its phone picked in the lobby, carried
-// into the match on the player record. A seat nobody coloured falls back to its
-// own colour, which is how the table looked before colours were pickable.
-function colorIndexOf(seat) {
-  const player = game && game.players ? game.players[seat] : null;
-  if (player && Number.isInteger(player.color)) return colorIndexFor(player.color);
-  const rec = seats[seat];
-  if (rec && Number.isInteger(rec.color)) return colorIndexFor(rec.color);
-  return colorIndexFor(seat);
-}
-
+// A seat's colour is the seat itself. The lobby hands out positions rather than
+// colours, so the player standing in the red seat is red on every surface.
 function colorOf(seat) {
-  return PLAYER_COLORS[colorIndexOf(seat)];
-}
-
-// Every seat's colour in seat order: the team names and gradients are built
-// from what the table chose, not from the seat numbers.
-function seatColors() {
-  const count = game ? game.count : seats.length;
-  return Array.from({ length: count }, (_, seat) => colorIndexOf(seat));
+  return PLAYER_COLORS[colorIndexFor(seat)];
 }
 
 // Lighten a seat colour toward white; the home row fades up with it.
@@ -756,7 +740,7 @@ async function boot() {
   } else if (window.parent === window) {
     demoOverlay(
       'Run this screen in AirConsole',
-      'Gotcha! The Card & Marble Game is an AirConsole game: the phones join through the AirConsole app and the screen runs inside the simulator. You can preview the board with bot players instead.'
+      'Gotcha! The Card & Marble Game is an AirConsole game: players join through the AirConsole app and the screen runs inside the simulator. You can preview the board with bot players instead.'
     );
   } else {
     const ok = await loadSdk();
@@ -806,8 +790,10 @@ function logConn(text) {
 }
 
 // Human controllers only. Bots are seated once a match starts.
+// The seats array is indexed by seat, so a hole is a colour nobody is standing
+// in; only phones with a live device count.
 function liveSeats() {
-  return seats.filter((s) => !s.bot && s.online).sort((a, b) => a.seat - b.seat);
+  return seats.filter((s) => s && !s.bot && s.online);
 }
 
 function isBot(seat) {
@@ -815,78 +801,141 @@ function isBot(seat) {
   return Boolean(rec && rec.bot);
 }
 
-function repackSeats() {
-  if (game) return;
-  seats.sort((a, b) => a.seat - b.seat);
-  seats.forEach((s, i) => {
-    s.seat = i;
-  });
+// The master picks the board: auto-detect reads the phone count, and the two
+// forced sizes hold the table at four or six however many phones turn up.
+function boardSizeFor(phones) {
+  if (lobbyMode === 'six') return 6;
+  if (lobbyMode === 'four') return 4;
+  return phones <= 4 ? 4 : 6;
 }
 
-// The colours a set of seats is holding, whoever they are.
-function heldColors(records) {
-  return new Set(records.map((rec) => colorIndexOf(rec.seat)));
+function lobbyModeTitle() {
+  if (lobbyMode === 'six') return '6-PLAYER BOARD';
+  if (lobbyMode === 'four') return '4-PLAYER BOARD';
+  return 'AUTO-DETECT BOARD';
 }
 
-// Every colour nobody is holding, lowest first.
-function openColors(taken) {
-  const open = [];
-  for (let i = 0; i < PLAYER_COLORS.length; i += 1) {
-    if (!taken.has(i)) open.push(i);
+function lobbyModeLabel() {
+  if (lobbyMode === 'six') return '6-player';
+  if (lobbyMode === 'four') return '4-player';
+  return 'auto-detect';
+}
+
+// The lowest seat nobody is standing in. A seat whose phone has gone counts as
+// free, so a newcomer is never locked out by a phone that left; -1 means the
+// board is full.
+function freeSeat(size) {
+  for (let i = 0; i < size; i += 1) {
+    if (!seats[i]) return i;
   }
-  return open;
+  for (let i = 0; i < size; i += 1) {
+    if (seats[i].online === false) return i;
+  }
+  return -1;
 }
 
-// The colours the bots take: everything the phones are not holding. The lobby
-// preview and the match itself ask the same function, so a bot can never be
-// drawn in a colour a player already owns.
-function spareColorIndexes(live, size) {
-  return openColors(heldColors(live.slice(0, size)));
+// Every phone that holds a colour on the current board: the ones a match will
+// actually seat.
+function seatedPhones() {
+  const size = lobbyBoardSize();
+  return liveSeats().filter((rec) => rec.seat >= 0 && rec.seat < size);
 }
 
-// The first colour nobody else at the table is holding. With six colours and
-// six phones there is always one free for the phone being moved, so a player is
-// never left without a colour.
-function freeColor(rec) {
-  const open = openColors(heldColors(liveSeats().filter((s) => s !== rec)));
-  return open.length ? open[0] : colorIndexOf(rec.seat);
+// Moves a phone into a seat, dropping whatever place it held before.
+function placePhone(rec, seat) {
+  const slot = seats.indexOf(rec);
+  if (slot >= 0) seats[slot] = undefined;
+  rec.seat = seat;
+  rec.choosing = false;
+  seats[seat] = rec;
 }
 
-// A phone's colour choice. Choosing is not owning it yet, so two phones may
-// want the same colour while neither has confirmed; Ready is what settles it.
-// Picking a colour while ready also steps back out of Ready, which is how a
-// player switches after confirming.
+// A phone with no colour waits at the end of the list, so giving a colour up
+// never loses the phone. It keeps its device, its name and its Ready button; a
+// phone that gave its colour away stays choosing even if a seat comes free,
+// while one that is only waiting for the next match takes a seat when it can.
+function parkPhone(rec, choosing = false) {
+  const slot = seats.indexOf(rec);
+  if (slot >= 0) seats[slot] = undefined;
+  rec.seat = -1;
+  rec.ready = false;
+  rec.choosing = Boolean(choosing);
+  seats[seats.length] = rec;
+}
+
+// A colour only exists on the board it is on: when the board shrinks with the
+// table, a phone whose seat has gone moves to a free one, or waits if there is
+// none left.
+function fitSeats() {
+  if (game) return;
+  const size = lobbyBoardSize();
+  for (let seat = size; seat < seats.length; seat += 1) {
+    const rec = seats[seat];
+    if (!rec || rec.seat < 0) continue;
+    const target = freeSeat(size);
+    if (target < 0) {
+      parkPhone(rec);
+      continue;
+    }
+    seats[seat] = undefined;
+    rec.seat = target;
+    seats[target] = rec;
+  }
+  // A seat that came free takes a phone that was waiting for one; a phone that
+  // gave its colour away on purpose keeps choosing.
+  for (const rec of liveSeats()) {
+    if (rec.seat >= 0 || rec.choosing) continue;
+    const seat = freeSeat(size);
+    if (seat < 0) break;
+    placePhone(rec, seat);
+  }
+}
+
+// Swap hands the colour on: the phone steps out of Ready and gives up its seat,
+// so whoever wanted that colour can pick it. It has to happen before the deal,
+// with somebody else still choosing, because a swap at a ready table would only
+// leave the swapper out of the match it started.
+function swapSeat(rec) {
+  if (game || rec.seat < 0) return;
+  const others = seatedPhones().filter((s) => s !== rec);
+  if (others.length === 0 || others.every((s) => s.ready)) {
+    logConn(`device ${rec.deviceId} cannot swap: every other player is ready`);
+    return;
+  }
+  const left = rec.seat;
+  parkPhone(rec, true);
+  logConn(`device ${rec.deviceId} gives up ${COLOR_NAMES[left]} (${rec.name})`);
+}
+
+// Picking a colour moves the phone into that seat, so a player who picks red
+// stands in the red lane. Only a seat nobody is standing in can be taken, which
+// is what keeps a pick from repainting anybody else's marbles.
 function pickColor(rec, index) {
   if (game) return;
   const i = Number(index);
-  if (!Number.isInteger(i) || i < 0 || i >= PLAYER_COLORS.length) return;
-  const locked = liveSeats().some((s) => s !== rec && s.ready && colorIndexOf(s.seat) === i);
-  if (locked) return;
+  if (!Number.isInteger(i) || i < 0 || i >= lobbyBoardSize()) return;
+  if (i === rec.seat) return;
+  const holder = seats[i];
+  if (holder && holder !== rec) return;
   if (rec.ready) rec.ready = false;
-  rec.color = i;
-  logConn(`device ${rec.deviceId} picked ${COLOR_NAMES[i]} (${rec.name})`);
+  placePhone(rec, i);
+  logConn(`device ${rec.deviceId} moves to ${COLOR_NAMES[i]} (${rec.name})`);
 }
 
-// Ready confirms the colour: a phone that was only holding it has to move on to
-// one that is still open.
-function lockColor(rec) {
-  const mine = colorIndexOf(rec.seat);
-  // A phone that confirmed this colour first owns it; confirming it second
-  // sends this phone to a colour that is still open.
-  if (liveSeats().some((s) => s !== rec && s.ready && colorIndexOf(s.seat) === mine)) {
-    rec.color = freeColor(rec);
-    return;
-  }
-  for (const other of liveSeats()) {
-    if (other === rec || other.ready) continue;
-    if (colorIndexOf(other.seat) !== mine) continue;
-    other.color = freeColor(other);
-  }
+// A phone that gave its colour away takes the last seat left when it readies, so
+// the table never waits on somebody who has nowhere to stand.
+function seatForReady(rec) {
+  if (rec.seat >= 0) return true;
+  const seat = freeSeat(lobbyBoardSize());
+  if (seat < 0) return false;
+  placePhone(rec, seat);
+  logConn(`device ${rec.deviceId} takes the last colour left, ${COLOR_NAMES[seat]} (${rec.name})`);
+  return true;
 }
 
 function handleConnect(deviceId) {
   markAlive(deviceId);
-  let rec = seats.find((s) => s.deviceId === deviceId);
+  let rec = seats.find((s) => s && s.deviceId === deviceId);
 
   if (game) {
     if (!rec) {
@@ -907,18 +956,13 @@ function handleConnect(deviceId) {
   if (!rec) {
     rec = {
       deviceId,
-      seat: seats.length,
+      seat: -1,
       name: (airconsole.getNickname(deviceId) || '').trim() || `Guest ${connectSeq + 1}`,
       online: true,
       bot: false,
       ready: false,
       seq: connectSeq++,
     };
-    seats.push(rec);
-    repackSeats();
-    // The newcomer takes the first colour nobody else is holding, which is the
-    // old seat-by-seat colouring until somebody picks a different one.
-    rec.color = freeColor(rec);
     logConn(`device ${deviceId} joined the lobby as ${rec.name}`);
   } else {
     logConn(`device ${deviceId} came back to the lobby (${rec.name})`);
@@ -926,12 +970,23 @@ function handleConnect(deviceId) {
   rec.online = true;
   // A phone that drops and rejoins confirms again before the match starts.
   rec.ready = false;
+  // A phone keeps the seat it chose; one that has none, or whose seat another
+  // phone took while it was away, stands in the lowest free one. With every
+  // seat taken it waits for the next match and is told so.
+  if (rec.seat < 0 || seats[rec.seat] !== rec) {
+    const seat = freeSeat(boardSizeFor(liveSeats().length));
+    if (seat >= 0) placePhone(rec, seat);
+    else {
+      parkPhone(rec);
+      logConn(`device ${deviceId} waits for the next match: every seat is taken (${rec.name})`);
+    }
+  }
   sendLobbyTo(deviceId);
   sendAll();
 }
 
 function handleDisconnect(deviceId) {
-  const rec = seats.find((s) => s.deviceId === deviceId);
+  const rec = seats.find((s) => s && s.deviceId === deviceId);
   if (!rec) {
     logConn(`device ${deviceId} disconnected (no seat on this table)`);
     updatePanel();
@@ -941,7 +996,7 @@ function handleDisconnect(deviceId) {
   rec.ready = false;
   if (!game) {
     const name = rec.name;
-    repackSeats();
+    fitSeats();
     logConn(`device ${deviceId} left the lobby (${name})`);
     // The last phone leaving ends the table, and with it the series.
     if (liveSeats().length === 0 && series.games) resetSeries();
@@ -957,7 +1012,7 @@ function handleDisconnect(deviceId) {
 
 function sendFullNotice(deviceId) {
   if (!airconsole) return;
-  const rec = seats.find((s) => s.deviceId === deviceId);
+  const rec = seats.find((s) => s && s.deviceId === deviceId);
   airconsole.message(deviceId, {
     t: 'notice',
     title: 'Match in progress',
@@ -980,7 +1035,7 @@ function coverQuietSeats() {
   const now = Date.now();
   const limit = game ? SILENCE_MS : LOBBY_SILENCE_MS;
   let changed = false;
-  for (const rec of seats) {
+  for (const rec of seats.filter(Boolean)) {
     if (rec.bot || !rec.online) continue;
     if (rec.deviceId === null || rec.deviceId === undefined) continue;
     if (game && rec.seat >= game.count) continue;
@@ -1040,14 +1095,15 @@ function restoreSeat(rec, deviceId, nickname) {
 // A phone that joins mid-match takes over a bot seat, so a latecomer or a
 // replacement device never sits out a whole game.
 function takeOverSeat(deviceId) {
-  const seat =
+  const target =
     game.phase === 'over'
-      ? -1
-      : seats.findIndex((rec) => rec.bot && rec.deviceId === null && rec.seat < game.count);
-  if (seat < 0) {
+      ? null
+      : seats.find((rec) => rec && rec.bot && rec.deviceId === null && rec.seat < game.count);
+  if (!target) {
     sendFullNotice(deviceId);
     return;
   }
+  const seat = target.seat;
   const name = (airconsole.getNickname(deviceId) || '').trim() || `Player ${seat + 1}`;
   const previous = game.players[seat].name;
   seats[seat] = { deviceId, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
@@ -1062,19 +1118,23 @@ function takeOverSeat(deviceId) {
 // The first connected human is the master. If they drop, the next phone in
 // connection order takes the lobby over.
 function masterSeat() {
-  const live = liveSeats();
+  const live = liveSeats().filter((rec) => rec.seat >= 0);
   if (live.length === 0) return null;
   return live.reduce((best, rec) => (rec.seq < best.seq ? rec : best), live[0]).seat;
 }
 
 function lobbyBoardSize() {
-  if (lobbyMode === 'six') return 6;
-  return liveSeats().length <= 4 ? 4 : 6;
+  return boardSizeFor(liveSeats().length);
 }
 
+// Ready means every phone with a colour is set to go. A phone that swapped its
+// colour away holds the table only while it still has a seat it can take; one
+// that is only waiting for the next match must not.
 function allReady() {
   const live = liveSeats();
-  return live.length > 0 && live.every((rec) => rec.ready);
+  if (live.length === 0) return false;
+  if (live.some((rec) => rec.seat < 0) && freeSeat(lobbyBoardSize()) >= 0) return false;
+  return live.every((rec) => rec.seat < 0 || rec.ready);
 }
 
 // Every connected phone has to press Ready; the master's board choice decides
@@ -1085,7 +1145,7 @@ function beginIfReady() {
 }
 
 function lobbyPayload() {
-  const live = liveSeats();
+  const live = seatedPhones();
   const size = lobbyBoardSize();
   const master = masterSeat();
   return {
@@ -1096,7 +1156,6 @@ function lobbyPayload() {
     humans: live.map((rec) => ({
       seat: rec.seat,
       name: rec.name,
-      color: colorIndexOf(rec.seat),
       ready: Boolean(rec.ready),
       master: rec.seat === master,
     })),
@@ -1106,9 +1165,11 @@ function lobbyPayload() {
 // Every phone asks for a board; 1-4 phones fill a 4 player game, 5-6 fill a
 // 6 player game, unless the master forces the six player board.
 function beginGame() {
-  const live = liveSeats().slice(0, 6);
+  fitSeats();
+  const size = lobbyBoardSize();
+  const live = seatedPhones().slice(0, size);
   if (live.length === 0) return false;
-  startMatch(live, lobbyBoardSize());
+  startMatch(live, size);
   return true;
 }
 
@@ -1124,39 +1185,19 @@ function signalRound(players) {
   airconsole.setActivePlayers(players);
 }
 
-function startMatch(live, count, keepSeats = false) {
+function startMatch(live, count) {
   // A finished series is never extended: the next match opens a fresh one.
   if (series.complete) resetSeries();
   seriesRecorded = false;
-  if (keepSeats) {
-    // A rematch from the victory card keeps every phone in its own seat, so the
-    // team, the colour and the seat number all survive the restart. A seat whose
-    // phone has gone is played by a bot.
-    const bySeat = new Map(live.map((rec) => [rec.seat, rec]));
-    seats = [];
-    for (let i = 0; i < count; i += 1) {
-      const rec = bySeat.get(i);
-      seats.push(
-        rec
-          ? { ...rec, seat: i, bot: false, online: true }
-          : { deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true }
-      );
-    }
-  } else {
-    seats = live.map((rec, i) => ({ ...rec, seat: i, bot: Boolean(rec.bot), online: true }));
-    for (let i = seats.length; i < count; i += 1) {
-      seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
-    }
-  }
-  // No two marbles on the board share a colour: the phones keep what they
-  // picked, and the bots take whatever is left over, in seat order.
-  const humans = seats.filter((s) => !s.bot);
-  for (const s of humans) s.color = colorIndexFor(Number.isInteger(s.color) ? s.color : s.seat);
-  const spare = spareColorIndexes(humans, count);
-  for (const s of seats) {
-    if (!s.bot) continue;
-    const spareIndex = spare.shift();
-    s.color = spareIndex === undefined ? colorIndexFor(s.seat) : spareIndex;
+  // A colour is a seat, so the phones keep the seats they picked and bots stand
+  // in the empty ones: every position on the board has one player, and no phone
+  // is ever moved out of the colour it chose.
+  seats = [];
+  for (let i = 0; i < count; i += 1) {
+    const rec = live.find((r) => r.seat === i);
+    seats[i] = rec
+      ? { ...rec, seat: i, bot: false, online: true }
+      : { deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true };
   }
   focusMarble = null;
   turnKey = '';
@@ -1169,7 +1210,7 @@ function startMatch(live, count, keepSeats = false) {
   lastTurnKey = '';
   lastPhase = 'playing';
   prevHome = {};
-  game = createGame(count, seats.map((s) => s.name), seats.map((s) => s.color));
+  game = createGame(count, seats.map((s) => s.name));
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
   resetVisual();
@@ -1222,13 +1263,13 @@ function resetToLobby() {
     clearTimeout(botTimer);
     botTimer = null;
   }
-  seats = seats.filter((s) => !s.bot);
-  for (const rec of seats) rec.ready = false;
+  // The bots go; the phones keep the seats they were standing in.
+  seats = seats.map((s) => (s && !s.bot ? { ...s, ready: false } : undefined));
   if (demoMode) {
     startDemo(demoParam);
     return;
   }
-  repackSeats();
+  fitSeats();
   sendAll();
 }
 
@@ -1268,12 +1309,12 @@ function seriesSummary() {
   const [a, b] = series.wins;
   if (series.complete) {
     return a > b
-      ? `${teamName(0, count, seatColors())} take the series ${a}\u2013${b}`
-      : `${teamName(1, count, seatColors())} take the series ${b}\u2013${a}`;
+      ? `${teamName(0, count)} take the series ${a}\u2013${b}`
+      : `${teamName(1, count)} take the series ${b}\u2013${a}`;
   }
   if (a === b) return `Series level ${a}\u2013${b} \u00b7 first to ${SERIES_TARGET}`;
   const leader = a > b ? 0 : 1;
-  return `${teamName(leader, count, seatColors())} lead ${Math.max(a, b)}\u2013${Math.min(a, b)} \u00b7 first to ${SERIES_TARGET}`;
+  return `${teamName(leader, count)} lead ${Math.max(a, b)}\u2013${Math.min(a, b)} \u00b7 first to ${SERIES_TARGET}`;
 }
 
 function renderSeries() {
@@ -1294,7 +1335,7 @@ function renderSeries() {
         ).join('');
         return (
           `<div class="series-row ${lead === team ? 'lead' : ''}">` +
-          `<span class="team">${escapeHtml(teamName(team, game ? game.count : 4, seatColors()))}</span>` +
+          `<span class="team">${escapeHtml(teamName(team, game ? game.count : 4))}</span>` +
           `<span class="pips">${pips}</span>` +
           `<span class="score">${wins}</span></div>`
         );
@@ -1317,7 +1358,8 @@ function winningSeats() {
 function rematchPhones() {
   if (!game) return [];
   return seats.filter(
-    (s) => !s.bot && s.online && s.seat < game.count && s.deviceId !== null && s.deviceId !== undefined
+    (s) =>
+      s && !s.bot && s.online && s.seat < game.count && s.deviceId !== null && s.deviceId !== undefined
   );
 }
 
@@ -1379,10 +1421,10 @@ function statRows() {
 
 function updateVictoryVotes() {
   if (!game || game.phase !== 'over') return;
-  const phones = rematchPhones().length;
-  victoryVotes.textContent = `${rematchVotes.size} of ${phones} phone${
-    phones === 1 ? '' : 's'
-  } voted for a rematch \u00b7 every phone starts the next match`;
+  const voters = rematchPhones().length;
+  victoryVotes.textContent = `${rematchVotes.size} of ${voters} player${
+    voters === 1 ? '' : 's'
+  } voted for a rematch \u00b7 every player starts the next match`;
 }
 
 function showVictory() {
@@ -1397,7 +1439,7 @@ function showVictory() {
   // A team has no single colour: its identity is the gradient between the seats
   // that play it, so the wash, the card borders and the confetti all carry both
   // partners' colours instead of one averaged shade.
-  const colours = team === null ? ['#ffd257'] : teamColors(team, count, seatColors());
+  const colours = team === null ? ['#ffd257'] : teamColors(team, count);
   victoryEl.style.setProperty('--team', colours[0]);
   victoryEl.style.setProperty('--team-gradient', `linear-gradient(100deg, ${colours.join(', ')})`);
   // The colour names and the shout take a line each. Left to wrap on its own,
@@ -1406,11 +1448,11 @@ function showVictory() {
   victoryTitle.innerHTML =
     team === null
       ? 'GAME OVER'
-      : `${escapeHtml(teamName(team, count, seatColors()).toUpperCase())} <span class="win-line">WIN THE GAME!</span>`;
+      : `${escapeHtml(teamName(team, count).toUpperCase())} <span class="win-line">WIN THE GAME!</span>`;
   victorySub.textContent =
     team === null
       ? 'The match is over.'
-      : `Every marble on the ${teamName(team, count, seatColors())} team came home on hand ${game.handNumber}.`;
+      : `Every marble on the ${teamName(team, count)} team came home on hand ${game.handNumber}.`;
   victoryWinners.innerHTML = winners.map(winnerCard).join('');
   victoryStats.innerHTML = statRows();
   victorySeries.hidden = series.games === 0;
@@ -1479,15 +1521,15 @@ function startRematch() {
     leaveTable();
     return;
   }
-  logConn('every phone voted for a rematch \u2014 the next match starts on the same seats');
-  startMatch(live, count, true);
+  logConn('every player voted for a rematch \u2014 the next match starts on the same seats');
+  startMatch(live, count);
 }
 
 // One phone asking for the lobby is enough; the seats stay, so a table can
 // re-pick colours and start again without anybody reconnecting.
 function leaveTable() {
   if (!game) return;
-  logConn('a phone sent the table back to the lobby');
+  logConn('a player sent the table back to the lobby');
   resetToLobby();
 }
 
@@ -1561,7 +1603,7 @@ function drawConfetti(dt) {
 
 function sendStateTo(deviceId) {
   if (!game || !airconsole) return;
-  const rec = seats.find((s) => s.deviceId === deviceId);
+  const rec = seats.find((s) => s && s.deviceId === deviceId);
   if (!rec || rec.seat >= game.count) return;
   const you = personalView(game, rec.seat);
   you.isMaster = rec.seat === masterSeat();
@@ -1573,7 +1615,7 @@ function sendStateTo(deviceId) {
 // is running while everyone is still getting ready.
 function sendLobbyTo(deviceId) {
   if (!airconsole || game) return;
-  const rec = seats.find((s) => s.deviceId === deviceId && !s.bot);
+  const rec = seats.find((s) => s && s.deviceId === deviceId && !s.bot);
   if (!rec || !rec.online) return;
   airconsole.message(deviceId, {
     t: 'lobby',
@@ -1581,17 +1623,16 @@ function sendLobbyTo(deviceId) {
     you: {
       seat: rec.seat,
       name: rec.name,
-      color: colorIndexOf(rec.seat),
       isMaster: rec.seat === masterSeat(),
       ready: Boolean(rec.ready),
-      series: seriesFor(teamOf(rec.seat)),
+      series: seriesFor(teamOf(Math.max(0, rec.seat))),
     },
   });
 }
 
 function sendLobbyAll() {
   if (!airconsole || game) return;
-  for (const rec of seats) {
+  for (const rec of seats.filter(Boolean)) {
     if (rec.bot || !rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
     sendLobbyTo(rec.deviceId);
   }
@@ -1604,7 +1645,7 @@ function sendAll() {
     const pub = publicView(game);
     const over = game.phase === 'over';
     const phones = over ? rematchPhones() : [];
-    for (const rec of seats) {
+    for (const rec of seats.filter(Boolean)) {
       if (!rec.online || rec.deviceId === null || rec.deviceId === undefined) continue;
       if (rec.seat >= game.count) continue;
       const you = personalView(game, rec.seat);
@@ -1641,11 +1682,16 @@ function flashError(deviceId, message) {
 
 function handleMessage(deviceId, data) {
   if (!data || typeof data !== 'object') return;
-  const rec = seats.find((s) => s.deviceId === deviceId);
+  const rec = seats.find((s) => s && s.deviceId === deviceId);
   if (rec) markAlive(deviceId);
   if (data.t === 'ping') {
     // A heartbeat is not a seat request: it only proves the phone is awake, and
-    // it wakes a seat the screen stopped counting after a silence.
+    // it wakes a seat the screen stopped counting after a silence. A phone that
+    // lost its seat to a newcomer comes back in on the same beat.
+    if (!rec && !game) {
+      handleConnect(deviceId);
+      return;
+    }
     if (rec && !game && !rec.online) {
       handleConnect(deviceId);
       return;
@@ -1698,18 +1744,23 @@ function handleMessage(deviceId, data) {
 
   if (!game) {
     if (data.t === 'ready') {
-      const wasReady = rec.ready;
+      // Ready is the deal button. A phone that gave its colour away takes the
+      // last seat left on the way in.
+      if (data.ready && !seatForReady(rec)) return;
       rec.ready = Boolean(data.ready);
-      // Ready is the claim: the colour is locked in and anyone who had only
-      // chosen it moves to one that is still open.
-      if (rec.ready && !wasReady) lockColor(rec);
       if (!beginIfReady()) sendAll();
     } else if (data.t === 'color') {
       pickColor(rec, data.color);
       sendAll();
+    } else if (data.t === 'swap') {
+      swapSeat(rec);
+      sendAll();
     } else if (data.t === 'mode') {
       if (rec.seat !== masterSeat()) return;
-      lobbyMode = data.mode === 'six' ? 'six' : 'auto';
+      lobbyMode = data.mode === 'six' || data.mode === 'four' ? data.mode : 'auto';
+      // A smaller board parks the phones that no longer fit; a larger one seats
+      // the phones that were waiting.
+      fitSeats();
       sendAll();
     }
     return;
@@ -2597,7 +2648,9 @@ function clipName(text, max) {
 // The lobby is the game's front door: one card per human, lit once that player
 // is ready, plus the bot seats waiting to be filled.
 function drawLobby(now) {
-  const live = liveSeats();
+  // Only phones holding a colour count towards the table: one that swapped its
+  // colour away, or is waiting for the next match, is not in this one.
+  const live = seatedPhones();
   const size = lobbyBoardSize();
   const master = masterSeat();
   const ready = live.filter((rec) => rec.ready).length;
@@ -2614,40 +2667,36 @@ function drawLobby(now) {
 
   ctx.font = '700 27px Orbitron, "Trebuchet MS", sans-serif';
   ctx.fillStyle = '#e7eef9';
-  ctx.fillText(lobbyMode === 'six' ? 'FORCE 6-PLAYER BOARD' : 'AUTO-DETECT BOARD', 500, 344);
+  ctx.fillText(lobbyModeTitle(), 500, 344);
 
   const bots = Math.max(0, size - live.length);
   ctx.font = '400 19px Orbitron, "Trebuchet MS", sans-serif';
   ctx.fillStyle = 'rgba(160,182,208,0.85)';
   ctx.fillText(
     live.length
-      ? `${size}-player match \u00b7 ${live.length} phone${live.length === 1 ? '' : 's'}` +
+      ? `${size}-player match \u00b7 ${live.length} player${live.length === 1 ? '' : 's'}` +
           (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '')
       : 'Waiting for the first controller\u2026',
     500,
     378
   );
 
-  const cards = live.slice(0, size).map((rec) => ({
-    name: rec.name,
-    ready: Boolean(rec.ready),
-    color: colorOf(rec.seat),
-    master: rec.seat === master,
-    bot: false,
-  }));
-  // The bots are shown in the colours they will actually play, which are the
-  // ones the phones left over rather than the filler seat's own colour.
-  const spare = spareColorIndexes(live, size);
-  while (cards.length < size) {
-    const i = cards.length;
-    const spareIndex = spare[i - live.slice(0, size).length];
-    cards.push({
-      name: `Bot ${i + 1}`,
-      ready: true,
-      color: PLAYER_COLORS[spareIndex === undefined ? colorIndexFor(i) : spareIndex],
-      master: false,
-      bot: true,
-    });
+  // One card per seat, in seat order: a bot card is an empty position, drawn in
+  // that position's colour, which is exactly what the match will put there.
+  const cards = [];
+  for (let i = 0; i < size; i += 1) {
+    const rec = seats[i];
+    if (rec && !rec.bot && rec.online) {
+      cards.push({
+        name: rec.name,
+        ready: Boolean(rec.ready),
+        color: colorOf(i),
+        master: i === master,
+        bot: false,
+      });
+    } else {
+      cards.push({ name: `Bot ${i + 1}`, ready: true, color: colorOf(i), master: false, bot: true });
+    }
   }
 
   const w = 246;
@@ -2724,8 +2773,8 @@ function drawLobby(now) {
     live.length === 0
       ? 'Open the AirConsole app on your phone'
       : allReady()
-        ? 'All phones ready \u2014 starting\u2026'
-        : `${ready} of ${live.length} phone${live.length === 1 ? '' : 's'} ready`,
+        ? 'All players ready \u2014 starting\u2026'
+        : `${ready} of ${live.length} player${live.length === 1 ? '' : 's'} ready`,
     500,
     bottom + 74
   );
@@ -2734,11 +2783,23 @@ function drawLobby(now) {
   ctx.fillStyle = 'rgba(150,170,195,0.72)';
   ctx.fillText(
     master === null
-      ? 'Join with the AirConsole app \u2014 the first phone becomes the master'
+      ? 'Join with the AirConsole app \u2014 the first player becomes the master'
       : `${seats[master].name} is the master \u00b7 sets the board on their phone`,
     500,
     bottom + 104
   );
+
+  // A phone with no colour left to take is not in this match: say so on the TV
+  // as well as on the phone, so the table knows why it is waiting.
+  const waiting = liveSeats().length - live.length;
+  if (waiting > 0) {
+    ctx.fillStyle = 'rgba(255,210,87,0.78)';
+    ctx.fillText(
+      `${waiting} player${waiting === 1 ? '' : 's'} waiting for the next match`,
+      500,
+      bottom + 130
+    );
+  }
 
   ctx.restore();
 }
@@ -2796,22 +2857,24 @@ function updatePanel() {
   if (!game) {
     clockEl.hidden = true;
     setRulesBrief(true);
-    const live = liveSeats();
+    const live = seatedPhones();
     const size = lobbyBoardSize();
     const bots = Math.max(0, size - live.length);
     const master = masterSeat();
     const ready = live.filter((rec) => rec.ready).length;
+    const waiting = liveSeats().length - live.length;
     panelStatus.innerHTML =
-      `<b>Lobby</b> &middot; ${lobbyMode === 'six' ? 'forced 6-player' : 'auto-detect'} board<br>` +
-      `${size} players &middot; ${live.length} phone${live.length === 1 ? '' : 's'}` +
-      (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
+      `<b>Lobby</b> &middot; ${lobbyModeLabel()} board<br>` +
+      `${live.length} of ${size} player${size === 1 ? '' : 's'}` +
+      (bots ? ` &middot; ${bots} bot${bots === 1 ? '' : 's'}` : '') +
       '<br>' +
       (live.length
         ? `Ready ${ready}/${live.length}` +
           (master === null ? '' : `<br>Master: <b>${escapeHtml(seats[master].name)}</b>`)
-        : 'Waiting for the first controller.');
+        : 'Waiting for the first controller.') +
+      (waiting ? `<br>${waiting} player${waiting === 1 ? '' : 's'} waiting for the next match` : '');
     panelPlayers.innerHTML = seats
-      .filter((s) => !s.bot)
+      .filter((s) => s && !s.bot && s.seat >= 0)
       .map(
         (s) =>
           `<div class="player ${s.ready ? 'ready' : ''} ${s.seat === master ? 'master' : ''}">` +
@@ -2914,7 +2977,7 @@ function scheduleBots() {
 // A finished bot still has to pick a teammate to back before it goes quiet.
 function settleBotAssists() {
   if (!game) return;
-  for (const rec of seats) {
+  for (const rec of seats.filter(Boolean)) {
     if (!rec.bot) continue;
     const player = game.players[rec.seat];
     if (!player || !player.finished || !player.needAssistChoice) continue;

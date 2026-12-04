@@ -2,25 +2,46 @@
 
 An [AirConsole](https://www.airconsole.com/) party game for **4–6 players**: one TV
 screen, everyone else on their phone. Play a card to move a marble around the board,
-land on a rival and shout *Gotcha!* Bots fill any empty seats, so two phones can start
+land on a rival and shout *Gotcha!* Bots fill any empty seats, so two players can start
 a four-player table.
 
 ![Gotcha! on the TV screen](store/screenshot.png)
 
 ## How it plays
 
-- **Move** cards walk one marble along the track; the further you go, the more of your
-  hand you spend.
-- **Gotcha** knocks a rival's marble back to the start — the game's namesake, and the
-  only way to undo someone's lead.
-- **Attack, swap and special** cards shift other people's marbles, exchange hands, or
-  pull a trick on the whole table.
-- A marble that reaches home scores; the table plays until the deck and the board say
-  the round is over.
+- **One card a turn.** Everyone holds a hand — six cards, and five on every third deal at a
+  four-player table. Play one card to move a marble, and the turn passes clockwise. A turn
+  lasts 75 seconds, then the table plays a card for you.
+- **Get out, then run.** A, K and Jokers bring a marble out of base onto your start spot;
+  number cards walk it round the board (a K moves 13 once base is empty), a 7 splits seven
+  steps between marbles, a 4 backs one up, and a Jack moves 11 or swaps marbles with a rival.
+- **Gotcha** knocks a rival's marble back to base when you land exactly on it — the game's
+  namesake, and the only way to undo someone's lead. Passing over it does nothing.
+- **Home.** A full lap leads into your own four-hole home row: one marble per hole, exact
+  counts, and a parked marble stays home for good.
+- **Win a seat, then the team.** Bring all four of your marbles home and you back your
+  partner for the rest of the match. Your team wins when every seat on it is home — eight
+  marbles at a four-player table, twelve at six.
+- **A series, not a one-off.** The victory screen takes a rematch vote from every player,
+  and the first team to win three matches takes the series.
 
 The turn clock keeps the table moving. The phone of the player whose turn it is shows a
 colour stripe, a ringed swatch and the colour's name, so nobody argues about whose turn
 it was.
+
+## Before the first card
+
+- The first player in is the master and picks the board from their phone: **auto-detect**
+  (four players up to four, six from five), a fixed **4-player** board, or a fixed
+  **6-player** board. Empty seats are played by bots.
+- Players pick a colour in the lobby, and a colour is a seat: picking red puts you in the red
+  place on the board and never repaints anyone else.
+- **Swap** hands your colour to the player who asked for it and sends you back to choosing;
+  tap Ready with no colour and you take the last seat left. Swap is only allowed while
+  another player is still not ready.
+- The last player to tap Ready takes the seat still open and the match begins. Extra players
+  beyond the board's seats are told they will join the next match, and the table starts
+  without them.
 
 ## Local development
 
@@ -39,7 +60,7 @@ The controller is a phone page and expects the AirConsole SDK on the page, so
 simulator” message. To exercise it locally, open `tools/harness/harness.html`: the
 harness stubs the bridge and drives a real controller against the real engine.
 
-The master phone — the first non-bot seat at the table — gets the volume controls:
+The master's phone — the master being the first non-bot player at the table — carries the volume controls:
 music and effects levels, plus a switch that turns the music off.
 
 ### Checks

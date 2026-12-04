@@ -17,6 +17,7 @@ export function restorableSeat(seats, count, nickname) {
   if (!name || isPlaceholderName(name)) return null;
   const matches = seats.filter(
     (rec) =>
+      rec &&
       rec.bot &&
       !rec.online &&
       rec.seat < count &&

@@ -238,24 +238,10 @@ function showError(message) {
 
 // ------------------------------------------------------------------ render
 
-// A seat's colour as the table picked it: the match state and the lobby both
-// carry the colour each phone chose, and the seat's own colour is only the
-// fallback for a table that never picked one.
-function colorIndexOf(seat) {
-  const player = pub && pub.players ? pub.players[seat] : null;
-  if (player && Number.isInteger(player.color)) return colorIndexFor(player.color);
-  const human = lobby && lobby.humans ? lobby.humans.find((p) => p.seat === seat) : null;
-  if (human && Number.isInteger(human.color)) return colorIndexFor(human.color);
-  return colorIndexFor(seat || 0);
-}
-
+// A seat's colour is the seat: the lobby hands out positions, so the phone only
+// has to know where it is standing.
 function colorOf(seat) {
-  return PLAYER_COLORS[colorIndexOf(seat)];
-}
-
-// Every seat's colour in seat order, for team names and gradients.
-function tableColors() {
-  return pub && pub.players ? pub.players.map((p) => p.color) : null;
+  return PLAYER_COLORS[colorIndexFor(seat)];
 }
 
 // The move trail is private: the big screen shows nothing until the card is
@@ -290,7 +276,6 @@ function paintPreview() {
   drawPreview(canvas, {
     count: pub.count,
     marbles: pub.marbles,
-    colors: pub.players.map((p) => p.color),
     seat,
     color: colorOf(seat),
     chosen: target.selected,
@@ -317,7 +302,7 @@ function soundButton() {
 
 function topbar(badge, isTurn) {
   if (!you) return '';
-  const colour = COLOR_NAMES[Number.isInteger(you.color) ? you.color : you.seat || 0];
+  const colour = COLOR_NAMES[colorIndexFor(you.seat)];
   // The colour is the player's identity at the table, so it is spelled out
   // next to the nameplated swatch rather than left as a bare dot.
   const sub =
@@ -326,7 +311,7 @@ function topbar(badge, isTurn) {
           you.controlName || ''
         )}'s marbles`
       : `<span class="me-colour">${colour}</span> marbles &middot; ${escapeHtml(
-          teamName(you.team, (pub && pub.count) || 4, tableColors())
+          teamName(you.team, (pub && pub.count) || 4)
         )}${you.mercy ? ' &middot; mercy get-out' : ''}`;
   return (
     `<div class="topbar">` +
@@ -575,7 +560,7 @@ function renderPaused() {
   root.innerHTML =
     topbar('Paused', false) +
     `<div class="paused-banner"><b>Table paused</b><br>Clocks, bots and hands are on hold. ` +
-    `Any phone can resume.</div>` +
+    `Any player can resume.</div>` +
     handOnlyHtml('Your hand') +
     `<button class="primary" data-act="pause">Resume the match</button>` +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
@@ -665,12 +650,23 @@ function helpHtml() {
     `</div>` +
     `<div class="help-body scrollable">` +
     `<p class="help-goal">Partners sit opposite. Play one card a turn, knock rivals back to base, ` +
-    `and be the first team with all eight marbles Home.</p>` +
+    `and be the first team with every marble Home: eight at a four-player table, twelve at six.</p>` +
+    `<h3>Before you start</h3>` +
+    `<ul>` +
+    `<li>The first player in is the <b>master</b> and picks the board on their phone: ` +
+    `auto-detect, a fixed 4-player or a 6-player board. Empty seats are played by bots.</li>` +
+    `<li>Tap a colour to take that place. A colour is a seat, so your pick never moves anyone else's ` +
+    `marbles.</li>` +
+    `<li><b>Swap</b> hands your colour to the player who asked for it, then you pick again &mdash; or ` +
+    `tap Ready with no colour and take the last seat left. Swap needs another player still not ready.</li>` +
+    `<li>The last player to tap Ready takes the open seat and starts the match; anyone past the last ` +
+    `seat joins the next one.</li>` +
+    `</ul>` +
     `<h3>Every turn</h3>` +
     `<ul>` +
     `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
     `<li>75 seconds a turn: a buzz with 10 seconds left, then the table plays a card for you.</li>` +
-    `<li>When every phone has played or thrown in, a fresh hand is dealt.</li>` +
+    `<li>When every player has played or thrown in, a fresh hand is dealt.</li>` +
     `<li>Every seat starts with its first marble already out on its start spot, and three in base.</li>` +
     `</ul>` +
     `<h3>The cards</h3>` +
@@ -710,7 +706,9 @@ function helpHtml() {
     `</ul>` +
     `<h3>Assists</h3>` +
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
-    `the match. The game ends when both of you are home.</p>` +
+    `the match. Your team is home once every seat on it has finished: two at a four-player table, ` +
+    `three at six. Then every player votes on a rematch, and the first team to win three matches ` +
+    `takes the series.</p>` +
     `<h3>Bots</h3>` +
     `<p class="help-line">Empty seats are played by bots, and each one has its own temper: some play it ` +
     `balanced, some guard their marbles, some hunt <b>Gotchas</b>. None of them will send their own ` +
@@ -866,30 +864,34 @@ function renderLobby() {
   const bots = lobby.bots || 0;
   const board = lobby.boardSize;
   const readyCount = humans.filter((p) => p.ready).length;
-  const myColour = colorIndexOf(you.seat);
+  // No seat means the phone gave its colour away (so it can pick again), or the
+  // table is full and it is waiting for the next match.
+  const myColour = Number.isInteger(you.seat) && you.seat >= 0 ? you.seat : null;
+  const notice =
+    myColour === null
+      ? bots > 0
+        ? '<div class="waiting">No colour yet \u2014 pick a free one, or tap Ready to take the last seat.</div>'
+        : '<div class="waiting">The table is full. You will join the next match.</div>'
+      : '';
   const modeButton = (mode, title, sub) =>
     `<button class="lobby-opt ${lobby.mode === mode ? 'on' : ''}" data-act="mode" data-mode="${mode}">` +
     `<span class="t">${title}</span><span class="s">${sub}</span></button>`;
 
-  // Who is holding which colour. A ready phone has locked its colour, so that
-  // swatch is closed; a colour that is only chosen stays open until somebody
-  // confirms it, which is what "first to Ready gets it" means.
+  // Every colour is a place at the table: your own, one another phone is
+  // standing in, or empty. A four-player board offers four colours because the
+  // other two are not positions on it.
   const holders = new Map();
-  for (const h of humans) {
-    const seen = holders.get(h.color);
-    if (!seen || (h.ready && !seen.ready)) holders.set(h.color, { name: h.name, ready: h.ready });
-  }
+  for (const h of humans) holders.set(h.seat, h);
   const colourGrid =
     '<div class="colour-grid">' +
-    PLAYER_COLORS.map((hex, i) => {
+    PLAYER_COLORS.slice(0, board).map((hex, i) => {
       const mine = i === myColour;
-      const holder = holders.get(i);
-      const locked = Boolean(holder && holder.ready && !mine);
-      const note = mine ? 'You' : locked ? 'Locked' : holder ? holder.name : 'Open';
+      const holder = mine ? null : holders.get(i);
+      const note = mine ? 'You' : holder ? holder.name : 'Open';
       return (
-        `<button class="colour-opt${mine ? ' on' : ''}${locked ? ' locked' : ''}"` +
+        `<button class="colour-opt${mine ? ' on' : ''}${holder ? ' locked' : ''}"` +
         ` data-act="color" data-color="${i}" aria-pressed="${mine}"` +
-        `${locked ? ' disabled' : ''}>` +
+        `${holder ? ' disabled' : ''}>` +
         `<span class="dot" style="background:${hex}"></span>` +
         `<span class="t">${COLOR_NAMES[i]}</span>` +
         `<span class="s">${escapeHtml(note)}</span></button>`
@@ -899,8 +901,9 @@ function renderLobby() {
 
   const setup = you.isMaster
     ? `<div class="section-title">Board size</div><div class="lobby-options">` +
-      modeButton('auto', 'Auto-Detect Board', '4 players with 1-4 phones &middot; 6 players with 5-6') +
-      modeButton('six', 'Force 6-Player Board', 'Always 6 players, empty seats filled by bots') +
+      modeButton('auto', 'Auto-Detect Board', '4-player board for 1-4 players &middot; 6-player for 5+') +
+      modeButton('four', '4-Player Board', 'Always 4 players &middot; extra players wait for the next match') +
+      modeButton('six', '6-Player Board', 'Always 6 players, empty seats filled by bots') +
       `</div>`
     : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`;
 
@@ -921,18 +924,26 @@ function renderLobby() {
     soundButton() +
     `</div>` +
     `<div class="lobby-board"><b>${board}-player board</b>` +
-    `<span>${humans.length} phone${humans.length === 1 ? '' : 's'}` +
+    `<span>${humans.length} player${humans.length === 1 ? '' : 's'}` +
     (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
-    ` &middot; ${lobby.mode === 'six' ? 'forced six' : 'auto-detect'}</span>` +
+    ` &middot; ${lobby.mode === 'six' ? 'set to 6' : lobby.mode === 'four' ? 'set to 4' : 'auto'}</span>` +
     seriesLine() +
     `</div>` +
     setup +
-    `<div class="section-title">Your colour &middot; ${COLOR_NAMES[myColour]}</div>` +
+    `<div class="section-title">Your colour &middot; ${myColour === null ? 'waiting for one' : COLOR_NAMES[myColour]}</div>` +
+    notice +
     colourGrid +
     `<div class="section-title">Players &middot; ${readyCount}/${humans.length} ready</div>` +
     `<div class="lobby-list">${rows}</div>` +
     `<button class="ready-btn ${you.ready ? 'on' : ''}" data-act="ready">${you.ready ? 'Ready \u2713 \u2014 tap to cancel' : 'Ready'}</button>` +
-    `<div class="lobby-foot">${you.ready ? 'Colour locked in \u00b7 tap another colour to change it.' : 'Pick a colour, then Ready \u00b7 cards are dealt once every phone is ready.'}</div>`;
+    (myColour === null ? '' : '<button class="swap-btn" data-act="swap">Swap colour</button>') +
+    `<div class="lobby-foot">${
+      myColour === null
+        ? 'Ready takes the last seat left when every other player is ready.'
+        : you.ready
+          ? 'Swap hands your colour to whoever asked for it, and you pick again.'
+          : 'Pick a free colour to stand in it, then Ready.'
+    }</div>`;
 }
 
 // Where this phone finished: winning team first, then marbles home, then the
@@ -974,24 +985,24 @@ function renderOver() {
     `<div class="over ${won ? 'won' : ''}">` +
     `<div class="over-tools">${soundButton()}</div>` +
     `<div class="over-kicker">${won ? 'Victory' : 'Game over'}</div>` +
-    `<h2>${won ? 'YOUR TEAM WINS!' : team === null ? 'GAME OVER' : `${escapeHtml(teamName(team, pub.count, tableColors()).toUpperCase())} WIN`}</h2>` +
+    `<h2>${won ? 'YOUR TEAM WINS!' : team === null ? 'GAME OVER' : `${escapeHtml(teamName(team, pub.count).toUpperCase())} WIN`}</h2>` +
     `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +
-    ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count, tableColors())}"></span>` +
-    `${escapeHtml(teamName(you.team, pub.count, tableColors()))}</div>` +
+    ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count)}"></span>` +
+    `${escapeHtml(teamName(you.team, pub.count))}</div>` +
     seriesLine() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
     `<button class="rematch-btn ${rematch.voted ? 'on' : ''}" data-act="rematch">` +
     `${rematch.voted ? 'REMATCH VOTED \u2713' : 'REMATCH'}</button>` +
     `<button class="exit-btn" data-act="exit">RETURN TO LOBBY</button>` +
     `<div class="over-votes">${rematch.votes || 0}/${rematch.total || 0} voted for a rematch` +
-    ` \u00b7 every phone has to agree</div>` +
+    ` \u00b7 everyone has to agree</div>` +
     `</div>`;
 }
 
 function render() {
   // Every screen carries the player's colour: the stripe along the top edge and
   // the nameplate both read --me, and it is kept current across state pushes.
-  if (you) document.documentElement.style.setProperty('--me', colorOf(you.seat));
+  if (you && you.seat >= 0) document.documentElement.style.setProperty('--me', colorOf(you.seat));
   else document.documentElement.style.removeProperty('--me');
   if (notice) {
     renderNotice();
@@ -1071,15 +1082,26 @@ root.addEventListener('click', (event) => {
     return;
   }
 
-  // Picking a colour is also how a ready phone steps back out of Ready: the
-  // colour only becomes yours for good when you press Ready again.
+  // Picking a colour moves the phone into that seat, and it also steps a ready
+  // phone back out of Ready, so a table can rearrange before the deal.
   if (act === 'color' && lobby) {
     const index = Number(target.getAttribute('data-color'));
     if (!Number.isInteger(index)) return;
-    you.color = index;
+    you.seat = index;
     you.ready = false;
     render();
     send({ t: 'color', color: index });
+    return;
+  }
+
+  // Swap gives the colour up rather than trading it: the screen frees the seat
+  // and this phone goes back to choosing, which is how a table arranges itself
+  // without anyone being moved against their will.
+  if (act === 'swap' && lobby) {
+    you.seat = -1;
+    you.ready = false;
+    render();
+    send({ t: 'swap' });
     return;
   }
 
