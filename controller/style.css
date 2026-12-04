@@ -1394,6 +1394,50 @@ body::before {
   color: var(--gold);
 }
 
+/* The four music beds, two to a row so all of them stay above the fold. */
+.vibe-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 2px 0 12px;
+}
+
+.vibe-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #2c3a4f;
+  background: #16202e;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vibe-opt .t {
+  font-family: var(--display);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #e7eef9;
+}
+
+.vibe-opt .s {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.vibe-opt.on {
+  border-color: var(--gold);
+  background: rgba(255, 210, 87, 0.1);
+}
+
+.vibe-opt.on .t {
+  color: var(--gold);
+}
+
 /* The series carries across rematches; this line says where your team stands. */
 .series-line {
   margin-top: 10px;

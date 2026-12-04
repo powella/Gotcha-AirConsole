@@ -60,8 +60,13 @@ The controller is a phone page and expects the AirConsole SDK on the page, so
 simulator” message. To exercise it locally, open `tools/harness/harness.html`: the
 harness stubs the bridge and drives a real controller against the real engine.
 
-The master's phone — the master being the first non-bot player at the table — carries the volume controls:
-music and effects levels, plus a switch that turns the music off.
+The master's phone — the master being the first non-bot player at the table — carries the room's sound:
+music and effects levels, a switch that turns the music off, and the **music vibe**. Four beds are built
+from oscillators rather than files, so nothing is downloaded or licensed: **Calm** (soft and ambient),
+**Energetic** (synthwave), **Caffeine** (fast chiptune) and **Cool** (swung liquid funk). Each one has a
+lobby pace and a match pace, and changing the vibe crossfades over about a second instead of cutting. The
+choice is kept on the TV across lobby, match, rematch and reload, and the volume faders apply to every
+track alike.
 
 ### Checks
 

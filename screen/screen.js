@@ -290,7 +290,7 @@ const audioMix = { music: 100, sfx: 100, musicOn: true };
 let sfxBus = null;
 
 function audioPayload() {
-  return { music: audioMix.music, sfx: audioMix.sfx, musicOn: audioMix.musicOn };
+  return { music: audioMix.music, sfx: audioMix.sfx, musicOn: audioMix.musicOn, track: musicVibe };
 }
 
 // The cues share one fader between them, so a phone can quiet the table without
@@ -468,30 +468,126 @@ function tableSounds() {
 // ------------------------------------------------------------------ music
 
 // A quiet bed under the table, built from the same oscillators as the cues: no
-// audio files to download on a TV and nothing to license. Two moods share one
-// progression - a slow pad while the room is joining, then the same chords with
-// a walked bass and a pentatonic figure once a hand is being played - so going
-// from lobby to match changes the pace, not the tune. Pausing ducks the bed
-// rather than cutting it, because a hard silence reads as a fault.
+// audio files to download on a TV and nothing to license. Four vibes share one
+// little band - a pad, a bass, a lead figure and a tick - and differ in tempo,
+// chords, rhythm and timbre, so the room can change the mood without a single
+// download. Each vibe carries a lobby pace and a match pace, so going from the
+// lobby to a hand changes the speed, not the tune.
 //
 // Notes are queued a little ahead of the audio clock from a short timer: timing
 // from timers alone drifts as soon as the page is busy painting the board.
-// The bed has its own gain and filter, so the cues stay on top and crisp.
+// Every sounding vibe has its own gain, so changing the vibe (or the pace) fades
+// the old band out under the new one instead of cutting it. All of them feed the
+// same music fader, so the master's volume and the music switch cover every
+// track alike. Pausing ducks the bed rather than cutting it, because a hard
+// silence reads as a fault.
 
 const MUSIC_LEVEL = 0.5;
 const MUSIC_DUCKED = 0.3;
-const MUSIC_BPM = { lobby: 62, match: 84 };
-// A minor, F, C, G, as semitones above A2: low enough to sit under the board.
-const MUSIC_CHORDS = [
-  [0, 3, 7],
-  [-4, 0, 3],
-  [3, 7, 10],
-  [-2, 2, 5],
-];
-// A minor pentatonic run for the match figure, in semitones above A4.
-const MUSIC_MOTIF = [7, 10, 12, 10, 7, 5, 3, 5];
+// How long a change of vibe or pace takes to cross over, and how long the bed
+// takes to open on the first bar of a session.
+const MUSIC_FADE = 1.2;
+const MUSIC_OPEN = 2.4;
 
-const music = { mode: '', bus: null, duck: null, timer: 0, chord: 0, beat: 0, nextAt: 0 };
+// `pattern` strings are one bar of eighth notes: x plays, . rests. Everything is
+// measured in semitones above A2, so a vibe is data rather than code.
+const MUSIC_TRACKS = {
+  calm: {
+    // A minor, F, C, G - low enough to sit under the board.
+    bpm: { lobby: 58, match: 72 },
+    chords: [
+      [0, 3, 7],
+      [-4, 0, 3],
+      [3, 7, 10],
+      [-2, 2, 5],
+    ],
+    tone: 2000,
+    pad: { type: 'triangle', gain: 0.026, attack: 1.2 },
+    shimmer: true,
+    bass: { type: 'sine', gain: 0.05, pattern: 'x.......', hold: 7 },
+    lead: { type: 'sine', gain: 0.018, pattern: 'x...x...', motif: [7, 10, 12, 10, 7, 5, 3, 5], hold: 2.6 },
+    tick: null,
+  },
+  energetic: {
+    // Brighter and rising, with the seventh on top and a walking bass.
+    bpm: { lobby: 88, match: 118 },
+    chords: [
+      [0, 3, 7, 10],
+      [3, 7, 10, 14],
+      [-4, 0, 3, 7],
+      [-2, 2, 5, 9],
+    ],
+    tone: 3200,
+    pad: { type: 'sawtooth', gain: 0.012, attack: 0.35 },
+    shimmer: false,
+    bass: { type: 'sawtooth', gain: 0.028, pattern: 'x.x.x.x.', hold: 1.4 },
+    lead: { type: 'square', gain: 0.013, pattern: 'x.xx.x.x', motif: [7, 12, 10, 7, 3, 7, 5, 3], hold: 1.2 },
+    tick: { type: 'triangle', gain: 0.008, pattern: '..x...x.', freq: 1800 },
+  },
+  caffeine: {
+    // Chiptune: tight triads, high, staccato, one lead note per eighth.
+    bpm: { lobby: 128, match: 168 },
+    chords: [
+      [0, 4, 7],
+      [5, 9, 12],
+      [-3, 0, 4],
+      [2, 5, 9],
+    ],
+    tone: 5600,
+    pad: { type: 'square', gain: 0.009, attack: 0.06 },
+    shimmer: false,
+    bass: { type: 'square', gain: 0.026, pattern: 'x.xxx.x.', hold: 0.9 },
+    lead: { type: 'square', gain: 0.015, pattern: 'xxxxxxxx', motif: [12, 7, 15, 12, 10, 7, 12, 19], hold: 0.7 },
+    tick: { type: 'square', gain: 0.007, pattern: 'x.x.x.x.', freq: 2200 },
+  },
+  cool: {
+    // Seventh chords, a walking bass and a swung eighth: funk, not four to the
+    // floor, so the room can be groovy without being loud.
+    bpm: { lobby: 76, match: 100 },
+    chords: [
+      [0, 3, 7, 10],
+      [-2, 3, 6, 10],
+      [5, 8, 12, 15],
+      [3, 6, 10, 14],
+    ],
+    tone: 2600,
+    pad: { type: 'sine', gain: 0.024, attack: 0.6 },
+    shimmer: true,
+    swing: 0.22,
+    bass: { type: 'triangle', gain: 0.036, pattern: 'x..x.x..', hold: 1.1 },
+    lead: { type: 'triangle', gain: 0.016, pattern: '.x..x.x.', motif: [10, 7, 5, 3, 7, 12, 10, 7], hold: 1.4 },
+    tick: { type: 'sine', gain: 0.006, pattern: '....x...', freq: 2600 },
+  },
+};
+
+// The vibe is the room's, not a phone's: it survives the lobby, a match, a
+// rematch and a reload of the TV. A browser that refuses storage keeps the
+// choice for the visit instead of failing.
+const MUSIC_STORE = 'gotcha.musicVibe';
+const MUSIC_FALLBACK = 'calm';
+
+function readMusicVibe() {
+  try {
+    const saved = window.localStorage.getItem(MUSIC_STORE);
+    return MUSIC_TRACKS[saved] ? saved : MUSIC_FALLBACK;
+  } catch {
+    return MUSIC_FALLBACK;
+  }
+}
+
+function saveMusicVibe(id) {
+  try {
+    window.localStorage.setItem(MUSIC_STORE, id);
+  } catch {
+    /* storage off: the vibe still holds for this visit */
+  }
+}
+
+let musicVibe = readMusicVibe();
+
+// The bed's own chain: every voice feeds the fader, the fader feeds a low pass
+// that keeps the cues crisp, and the duck sits last.
+const music = { mode: '', bus: null, duck: null, filter: null, voices: [], timer: 0 };
 let musicCheckedAt = 0;
 
 // The fader is a share of the bed's own level, so 100% is the quiet mix the
@@ -512,89 +608,240 @@ function musicNodes(ac) {
   bus.connect(filter).connect(duck).connect(ac.destination);
   music.bus = bus;
   music.duck = duck;
+  music.filter = filter;
 }
 
-function musicNote(ac, freq, at, dur, { type = 'sine', gain = 0.03, attack = 0.02, detune = 0 } = {}) {
+function musicNote(ac, dest, freq, at, dur, { type = 'sine', gain = 0.03, attack = 0.02, detune = 0 } = {}) {
   const osc = ac.createOscillator();
   const amp = ac.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, at);
   if (detune) osc.detune.setValueAtTime(detune, at);
   amp.gain.setValueAtTime(0.0001, at);
-  amp.gain.exponentialRampToValueAtTime(gain, at + attack);
-  amp.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  osc.connect(amp).connect(music.bus);
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + attack);
+  amp.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(attack + 0.04, dur));
+  osc.connect(amp).connect(dest);
   osc.start(at);
   osc.stop(at + dur + 0.05);
 }
 
-function musicBar(ac, mode, at, barDur, beatDur) {
-  const chord = MUSIC_CHORDS[music.chord % MUSIC_CHORDS.length];
-  const pad = mode === 'match' ? 0.019 : 0.026;
+// A voice is one vibe playing at one pace. It owns its gain and its own place in
+// the bar, so a change of vibe or pace can fade it out while the next voice
+// comes up underneath it, both in time.
+function addVoice(ac, mode) {
+  musicNodes(ac);
+  const gain = ac.createGain();
+  gain.gain.value = 0.0001;
+  gain.connect(music.bus);
+  const voice = {
+    vibe: MUSIC_TRACKS[musicVibe] || MUSIC_TRACKS[MUSIC_FALLBACK],
+    mode,
+    gain,
+    chord: 0,
+    beat: 0,
+    nextAt: 0,
+    stopAt: 0,
+    removeAt: 0,
+  };
+  music.voices.push(voice);
+  // The low pass is part of the character: a chiptune needs its top end, a
+  // lofi bed does not. Glided rather than jumped, so a fade carries it.
+  if (music.filter) {
+    music.filter.frequency.setTargetAtTime(voice.vibe.tone || 2400, ac.currentTime, 0.25);
+  }
+  return voice;
+}
+
+function fadeIn(ac, voice, seconds = MUSIC_FADE) {
+  const now = ac.currentTime;
+  voice.gain.gain.cancelScheduledValues(now);
+  voice.gain.gain.setValueAtTime(0.0001, now);
+  voice.gain.gain.exponentialRampToValueAtTime(1, now + seconds);
+}
+
+function fadeOut(ac, voice, seconds = MUSIC_FADE) {
+  const now = ac.currentTime;
+  voice.stopAt = now + seconds;
+  // A second of headroom after the fade: notes already queued are still
+  // running, and cutting the node under them would click.
+  voice.removeAt = now + seconds + 1.8;
+  voice.gain.gain.cancelScheduledValues(now);
+  voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+  voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+}
+
+function pruneVoices(ac) {
+  music.voices = music.voices.filter((voice) => {
+    if (!voice.removeAt || ac.currentTime < voice.removeAt) return true;
+    try {
+      voice.gain.disconnect();
+    } catch {
+      /* already gone */
+    }
+    return false;
+  });
+}
+
+function musicBar(ac, voice, at, barDur, beatDur) {
+  const vibe = voice.vibe;
+  const chord = vibe.chords[voice.chord % vibe.chords.length];
+  const eighth = barDur / 8;
+  const swing = vibe.swing || 0;
+  // The swung eighths land late, which is what makes a funk line lope.
+  const step = (index) => at + index * eighth + (swing && index % 2 ? swing * eighth : 0);
+
   for (const semi of chord) {
     const freq = 110 * Math.pow(2, semi / 12);
-    musicNote(ac, freq, at, barDur + 0.9, { type: 'triangle', gain: pad, attack: 1.1 });
-    musicNote(ac, freq * 2, at, barDur + 0.9, { type: 'sine', gain: pad * 0.55, attack: 1.4, detune: 6 });
-  }
-  for (let b = 0; b < 4; b += 1) {
-    const t = at + b * beatDur;
-    if (mode === 'match') {
-      // Beat one and three only: a heartbeat, not a drum kit.
-      if (b === 0 || b === 2) {
-        musicNote(ac, 110 * Math.pow(2, chord[0] / 12), t, beatDur * 1.4, { type: 'triangle', gain: 0.042, attack: 0.012 });
-      }
-      const semi = MUSIC_MOTIF[(music.beat + b) % MUSIC_MOTIF.length];
-      musicNote(ac, 440 * Math.pow(2, semi / 12), t, beatDur * 1.6, { type: 'sine', gain: 0.022, attack: 0.03 });
-    } else if (b === 0 || b === 2) {
-      const semi = chord[b === 0 ? 1 : 2] + 12;
-      musicNote(ac, 440 * Math.pow(2, semi / 12), t, beatDur * 2.2, { type: 'sine', gain: 0.02, attack: 0.06 });
+    musicNote(ac, voice.gain, freq, at, barDur + 0.9, {
+      type: vibe.pad.type,
+      gain: vibe.pad.gain,
+      attack: vibe.pad.attack,
+    });
+    if (vibe.shimmer) {
+      musicNote(ac, voice.gain, freq * 2, at, barDur + 0.9, {
+        type: 'sine',
+        gain: vibe.pad.gain * 0.5,
+        attack: vibe.pad.attack * 1.2,
+        detune: 6,
+      });
     }
   }
-  music.chord += 1;
-  music.beat += 4;
+
+  if (vibe.bass) {
+    for (let i = 0; i < 8; i += 1) {
+      if (vibe.bass.pattern[i] !== 'x') continue;
+      // Walking the chord tones rather than sitting on the root: the bass is
+      // what carries a vibe's character once the pad is under the board.
+      const semi = chord[(i >> 1) % chord.length];
+      musicNote(ac, voice.gain, 110 * Math.pow(2, semi / 12), step(i), eighth * vibe.bass.hold, {
+        type: vibe.bass.type,
+        gain: vibe.bass.gain,
+        attack: 0.014,
+      });
+    }
+  }
+
+  if (vibe.lead) {
+    for (let i = 0; i < 8; i += 1) {
+      if (vibe.lead.pattern[i] !== 'x') continue;
+      const semi = vibe.lead.motif[(voice.beat + i) % vibe.lead.motif.length];
+      musicNote(ac, voice.gain, 440 * Math.pow(2, semi / 12), step(i), eighth * vibe.lead.hold, {
+        type: vibe.lead.type,
+        gain: vibe.lead.gain,
+        attack: 0.02,
+      });
+    }
+  }
+
+  if (vibe.tick) {
+    for (let i = 0; i < 8; i += 1) {
+      if (vibe.tick.pattern[i] !== 'x') continue;
+      musicNote(ac, voice.gain, vibe.tick.freq, step(i), eighth * 0.5, {
+        type: vibe.tick.type,
+        gain: vibe.tick.gain,
+        attack: 0.002,
+      });
+    }
+  }
+
+  voice.chord += 1;
+  voice.beat += 8;
+}
+
+function startMusicTimer() {
+  if (!music.timer) music.timer = setInterval(musicSchedule, 120);
+}
+
+function stopMusicTimer() {
+  if (!music.timer) return;
+  clearInterval(music.timer);
+  music.timer = 0;
 }
 
 function musicSchedule() {
-  const ac = audioCtx();
-  if (!ac || !music.mode) return;
-  const beatDur = 60 / (MUSIC_BPM[music.mode] || MUSIC_BPM.lobby);
-  const barDur = beatDur * 4;
-  // A context that fell asleep mid-bar (a hidden tab, a suspended device) must
-  // not dump every bar it missed into the speakers at once.
-  if (!music.nextAt || music.nextAt < ac.currentTime - 1) music.nextAt = ac.currentTime + 0.15;
-  while (music.nextAt < ac.currentTime + 0.6) {
-    musicBar(ac, music.mode, music.nextAt, barDur, beatDur);
-    music.nextAt += barDur;
+  // Scheduling needs a running context, but pruning does not: a suspended
+  // context is exactly when the bars that were queued need clearing up.
+  const ac = audio && audio.state === 'running' ? audio : null;
+  if (!ac) return;
+  pruneVoices(ac);
+  if (!music.voices.length) {
+    stopMusicTimer();
+    return;
+  }
+  for (const voice of music.voices) {
+    // A voice on its way out plays out what is already queued and is given no
+    // new notes: the fade is the last bar it gets.
+    if (voice.stopAt) continue;
+    const bpm = voice.vibe.bpm[voice.mode] || voice.vibe.bpm.lobby;
+    const beatDur = 60 / bpm;
+    const barDur = beatDur * 4;
+    // A context that fell asleep mid-bar (a hidden tab, a suspended device) must
+    // not dump every bar it missed into the speakers at once.
+    if (!voice.nextAt || voice.nextAt < ac.currentTime - 1) voice.nextAt = ac.currentTime + 0.15;
+    while (voice.nextAt < ac.currentTime + 0.6) {
+      musicBar(ac, voice, voice.nextAt, barDur, beatDur);
+      voice.nextAt += barDur;
+    }
   }
 }
 
 function startMusic(mode) {
   const ac = audioCtx();
   if (!ac || !mode) return;
-  musicNodes(ac);
   music.mode = mode;
-  music.chord = 0;
-  music.beat = 0;
-  music.nextAt = 0;
-  music.bus.gain.cancelScheduledValues(ac.currentTime);
-  music.bus.gain.setValueAtTime(Math.max(0.0001, music.bus.gain.value), ac.currentTime);
-  music.bus.gain.exponentialRampToValueAtTime(Math.max(0.0002, musicTarget()), ac.currentTime + 2.4);
-  if (!music.timer) music.timer = setInterval(musicSchedule, 120);
+  fadeIn(ac, addVoice(ac, mode), MUSIC_OPEN);
+  startMusicTimer();
   musicSchedule();
 }
 
+// One pace hands over to the other: the bar that is sounding finishes under the
+// fade while the new tempo comes up on top of it.
+function setMusicMode(mode) {
+  const ac = audio && audio.state === 'running' ? audio : null;
+  music.mode = mode;
+  if (!ac || !music.voices.some((voice) => !voice.stopAt)) return;
+  for (const voice of music.voices) {
+    if (!voice.stopAt) fadeOut(ac, voice, MUSIC_FADE);
+  }
+  fadeIn(ac, addVoice(ac, mode), MUSIC_FADE);
+  startMusicTimer();
+  musicSchedule();
+}
+
+// A new vibe is a crossfade, never a cut: the band that is playing keeps its bar
+// while the new one rises underneath, so the room hears a change of mood rather
+// than a gap. Returns false when the choice did not actually change.
+function setMusicVibe(id) {
+  const next = MUSIC_TRACKS[id] ? id : MUSIC_FALLBACK;
+  if (next === musicVibe) return false;
+  musicVibe = next;
+  saveMusicVibe(next);
+  const ac = audio && audio.state === 'running' ? audio : null;
+  // Nothing sounding (muted, hidden, not started yet): the choice is stored and
+  // the next start opens on it.
+  if (!ac || !music.mode || !music.voices.some((voice) => !voice.stopAt)) return true;
+  for (const voice of music.voices) {
+    if (!voice.stopAt) fadeOut(ac, voice, MUSIC_FADE);
+  }
+  fadeIn(ac, addVoice(ac, music.mode), MUSIC_FADE);
+  startMusicTimer();
+  musicSchedule();
+  return true;
+}
+
 function stopMusic() {
-  if (music.timer) {
-    clearInterval(music.timer);
-    music.timer = 0;
-  }
   music.mode = '';
-  music.nextAt = 0;
-  if (music.bus && audio && audio.state === 'running') {
-    music.bus.gain.cancelScheduledValues(audio.currentTime);
-    music.bus.gain.setValueAtTime(Math.max(0.0001, music.bus.gain.value), audio.currentTime);
-    music.bus.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.8);
+  const ac = audio && audio.state === 'running' ? audio : null;
+  if (!ac) {
+    music.voices = [];
+    stopMusicTimer();
+    return;
   }
+  for (const voice of music.voices) {
+    if (!voice.stopAt) fadeOut(ac, voice, 0.8);
+  }
+  // The timer has to outlive the fade so the silent voices are cleared up.
+  if (music.voices.length) startMusicTimer();
 }
 
 function duckMusic(quiet) {
@@ -602,7 +849,7 @@ function duckMusic(quiet) {
   music.duck.gain.setTargetAtTime(quiet ? MUSIC_DUCKED : 1, audio.currentTime, 0.25);
 }
 
-// The mode is derived from the table on every frame rather than pushed from each
+// The pace is derived from the table on every frame rather than pushed from each
 // transition: a pause, a rematch or a seat filling up then needs no hook, and the
 // bed can never disagree with what the board is showing.
 function updateMusic() {
@@ -617,11 +864,7 @@ function updateMusic() {
   if (!music.mode) {
     startMusic(mode);
   } else if (music.mode !== mode) {
-    // Same chords, new pace: the bar already sounding is left to finish.
-    music.mode = mode;
-    music.chord = 0;
-    music.beat = 0;
-    music.nextAt = 0;
+    setMusicMode(mode);
   }
   duckMusic(Boolean(game && game.paused));
 }
@@ -1739,6 +1982,15 @@ function handleMessage(deviceId, data) {
     if (rec.seat !== masterSeat()) return;
     setAudioMix(data);
     sendAll();
+    return;
+  }
+
+  // The music vibe is the room's too, down to the same one phone: the screen
+  // crossfades to it and hands the new choice back in every payload, so all the
+  // phones agree on what is playing.
+  if (data.t === 'track') {
+    if (rec.seat !== masterSeat()) return;
+    if (setMusicVibe(data.track)) sendAll();
     return;
   }
 

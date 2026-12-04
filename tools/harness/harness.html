@@ -255,6 +255,31 @@
           Boolean(strayMix) && strayMix.music === 30 && strayMix.musicOn === false,
           strayMix ? JSON.stringify(strayMix) : 'no mix'
         );
+        // The music vibe belongs to the room the same way the volume does, and
+        // the screen hands the current one to every phone in the payload.
+        w.__fire.message(11, { t: 'track', track: 'caffeine' });
+        const vibed = await waitFor(() => {
+          const s = lastState(w, 12);
+          const a = s && s.data.you && s.data.you.audio;
+          return a && a.track === 'caffeine' ? a : null;
+        }, 1500);
+        log(
+          'the master changes the music vibe and every phone is told',
+          Boolean(vibed),
+          vibed ? JSON.stringify(vibed) : 'no vibe in the payload'
+        );
+
+        w.__fire.message(12, { t: 'track', track: 'cool' });
+        await sleep(300);
+        const strayVibeState = lastState(w, 12);
+        const strayVibe = strayVibeState && strayVibeState.data.you && strayVibeState.data.you.audio;
+        log(
+          'a phone that is not the master cannot change the music vibe',
+          Boolean(strayVibe) && strayVibe.track === 'caffeine',
+          strayVibe ? JSON.stringify(strayVibe) : 'no vibe'
+        );
+        w.__fire.message(11, { t: 'track', track: 'calm' });
+
         // Leave the room back on its default mix for the tests that follow.
         w.__fire.message(11, { t: 'audio', music: 100, sfx: 100, musicOn: true });
 
@@ -1567,7 +1592,12 @@
         w.__fire.message(0, {
           t: 'state',
           pub: { ...assistState.pub, paused: false, turnSeat: 1 },
-          you: { ...assistState.you, needAssistChoice: false, isMaster: true, audio: { music: 100, sfx: 100, musicOn: true } },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isMaster: true,
+            audio: { music: 100, sfx: 100, musicOn: true, track: 'calm' },
+          },
         });
         const soundBtn = await waitFor(() => w.document.querySelector('[data-act="sound"]'), 1200);
         log(
@@ -1607,6 +1637,27 @@
           'the master can switch the music bed off',
           Boolean(quiet),
           quiet ? JSON.stringify(quiet.data) : 'nothing sent'
+        );
+
+        // The vibe selector lives in the same sheet and only the master has it.
+        w.__fire.clear();
+        const vibeButtons = w.document.querySelectorAll('[data-act="track"]');
+        const picked = w.document.querySelector('[data-act="track"][data-track="energetic"]');
+        if (picked) picked.click();
+        const trackSent = await waitFor(() => sentOf('track').slice(-1)[0], 1000);
+        log(
+          'the master picks one of four music vibes and it is sent to the screen',
+          vibeButtons.length === 4 && Boolean(trackSent) && trackSent.data.track === 'energetic',
+          vibeButtons.length + ' vibes, sent ' + (trackSent ? JSON.stringify(trackSent.data) : 'nothing')
+        );
+        const marked = await waitFor(() => {
+          const on = w.document.querySelector('[data-act="track"].on');
+          return on && on.getAttribute('data-track') === 'energetic' ? on : null;
+        }, 1000);
+        log(
+          'the sheet shows the picked vibe as the active one',
+          Boolean(marked),
+          marked ? 'marked: ' + marked.getAttribute('data-track') : 'nothing marked'
         );
 
         // A phone that is not the master keeps hands off: no button, and any

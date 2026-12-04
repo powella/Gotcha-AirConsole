@@ -75,6 +75,16 @@ export function teamGradient(team, count, angle = '100deg') {
   return `linear-gradient(${angle}, ${teamColors(team, count).join(', ')})`;
 }
 
+// The music beds the master can choose between. The screen owns how each one
+// sounds; the names and the one-line description live here, because the name on
+// the phone has to be the name of the track the TV is playing.
+export const MUSIC_VIBES = [
+  { id: 'calm', label: 'Calm', blurb: 'Soft & ambient' },
+  { id: 'energetic', label: 'Energetic', blurb: 'Upbeat synthwave' },
+  { id: 'caffeine', label: 'Caffeine', blurb: 'Frantic chiptune' },
+  { id: 'cool', label: 'Cool', blurb: 'Liquid funk' },
+];
+
 export function startIndexOf(seat, count, trackLength) {
   return Math.round((seat * trackLength) / count) % trackLength;
 }

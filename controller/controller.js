@@ -1,7 +1,14 @@
 // Phone controller: renders only this player's hand and sends intents.
 
 import { drawPreview } from './preview.js';
-import { COLOR_NAMES, PLAYER_COLORS, colorIndexFor, teamGradient, teamName } from '../shared/config.js';
+import {
+  COLOR_NAMES,
+  MUSIC_VIBES,
+  PLAYER_COLORS,
+  colorIndexFor,
+  teamGradient,
+  teamName,
+} from '../shared/config.js';
 
 const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
 const root = document.getElementById('root');
@@ -32,7 +39,8 @@ let swapMine = null;
 let notice = null;
 let wasTurn = false;
 // The room's mix, mirrored from the screen. Only the master's phone edits it.
-let audio = { music: 100, sfx: 100, musicOn: true };
+// `track` is the music vibe the screen is crossfaded to.
+let audio = { music: 100, sfx: 100, musicOn: true, track: 'calm' };
 let toastTimer = null;
 
 // ------------------------------------------------------------------ messaging
@@ -758,6 +766,24 @@ function mixRow(label, key, value) {
   );
 }
 
+// The four beds, as a grid of pills: the one the room is hearing is lit, so a
+// phone can see the current vibe at a glance rather than working it out.
+function vibeGrid() {
+  return (
+    '<div class="vibe-grid">' +
+    MUSIC_VIBES.map((vibe) => {
+      const on = audio.track === vibe.id;
+      return (
+        `<button class="vibe-opt${on ? ' on' : ''}" data-act="track" data-track="${vibe.id}" aria-pressed="${on}">` +
+        `<span class="t">${vibe.label}</span>` +
+        `<span class="s">${vibe.blurb}</span>` +
+        `</button>`
+      );
+    }).join('') +
+    '</div>'
+  );
+}
+
 function soundHtml() {
   return (
     `<div class="help-sheet sound-sheet" role="dialog" aria-modal="true" aria-labelledby="sound-title">` +
@@ -766,12 +792,14 @@ function soundHtml() {
     `<div class="help-brand">Set from the master's phone</div>` +
     `</div><button class="help-x" data-sound-close aria-label="Close sound">&times;</button></div>` +
     `<div class="help-body scrollable">` +
+    `<div class="section-title">Music vibe</div>` +
+    vibeGrid() +
     mixRow('Music', 'music', audio.music) +
     mixRow('Effects', 'sfx', audio.sfx) +
     `<div class="sound-row"><span class="sound-label">Music bed</span>` +
     `<button class="sound-toggle ${audio.musicOn ? 'on' : ''}" data-act="music-toggle">` +
     `${audio.musicOn ? 'On' : 'Off'}</button></div>` +
-    `<p class="help-note">Turning the music off leaves every cue on. The volume is for the whole room.</p>` +
+    `<p class="help-note">Changing the vibe crossfades the music over a second; the volume covers every track. Turning the music off leaves every cue on.</p>` +
     `</div></div>`
   );
 }
@@ -812,6 +840,15 @@ function openSound() {
         audio[key] = Math.max(0, Math.min(100, audio[key] + (act === 'mix-up' ? 10 : -10)));
       } else if (act === 'music-toggle') {
         audio.musicOn = !audio.musicOn;
+      } else if (act === 'track') {
+        // Painted before the round trip: the pill lights the moment it is
+        // tapped, and the screen's next payload confirms it.
+        const track = target.getAttribute('data-track');
+        if (!track) return;
+        audio.track = track;
+        paintSound();
+        send({ t: 'track', track });
+        return;
       } else {
         return;
       }
