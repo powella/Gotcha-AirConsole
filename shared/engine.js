@@ -3,7 +3,16 @@
 
 import { buildDeck, shuffle, kindOf, cardLabel } from './cards.js';
 import * as R from './rules.js';
-import { HOME_HOLES, MARBLES, trackLengthFor, handSizeFor, teamOf, startIndexOf } from './config.js';
+import {
+  HOME_HOLES,
+  MARBLES,
+  trackLengthFor,
+  handSizeFor,
+  teamOf,
+  teamName,
+  colorIndexFor,
+  startIndexOf,
+} from './config.js';
 
 function logEvent(g, text) {
   g.seq += 1;
@@ -17,7 +26,7 @@ export function note(g, text) {
   logEvent(g, text);
 }
 
-export function createGame(count, names) {
+export function createGame(count, names, colors) {
   const trackLength = trackLengthFor(count);
   const players = [];
   for (let seat = 0; seat < count; seat += 1) {
@@ -28,6 +37,8 @@ export function createGame(count, names) {
     players.push({
       seat,
       name: (names && names[seat]) || `Player ${seat + 1}`,
+      // The colour this player picked in the lobby, defaulting to the seat's own.
+      color: colorIndexFor(colors && colors[seat] !== undefined ? colors[seat] : seat),
       team: teamOf(seat),
       startIndex: startIndexOf(seat, count, trackLength),
       marbles,
@@ -296,7 +307,7 @@ function finishPlayer(g, player) {
   if (teamPlayers.every((p) => p.finished)) {
     g.phase = 'over';
     g.winnerTeam = player.team;
-    logEvent(g, `Team ${player.team + 1} wins the game!`);
+    logEvent(g, `${teamName(player.team, g.count, g.players.map((p) => p.color))} win the game!`);
   }
 }
 
@@ -503,6 +514,7 @@ export function personalView(g, seat) {
   return {
     seat,
     name: player.name,
+    color: player.color,
     team: player.team,
     finished: player.finished,
     isTurn,
@@ -539,6 +551,7 @@ export function publicView(g) {
     players: g.players.map((p) => ({
       seat: p.seat,
       name: p.name,
+      color: p.color,
       team: p.team,
       finished: p.finished,
       home: p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length,

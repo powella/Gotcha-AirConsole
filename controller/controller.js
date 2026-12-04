@@ -1,14 +1,13 @@
 // Phone controller: renders only this player's hand and sends intents.
 
 import { drawPreview } from './preview.js';
+import { COLOR_NAMES, PLAYER_COLORS, colorIndexFor, teamGradient, teamName } from '../shared/config.js';
 
 const SDK_URL = 'https://www.airconsole.com/api/airconsole-1.11.0.js';
 const root = document.getElementById('root');
 
-const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
-// The same colours the board paints. Naming them on the phone is what turns a
-// dot beside a nickname into "these are my marbles".
-const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'];
+// The seats' colours come from shared/config.js, so the board and the phone can
+// never drift apart and a team can be named after the marbles it owns.
 const SUIT_SYMBOL = { S: '\u2660', H: '\u2665', D: '\u2666', C: '\u2663' };
 
 let airconsole = null;
@@ -239,8 +238,24 @@ function showError(message) {
 
 // ------------------------------------------------------------------ render
 
+// A seat's colour as the table picked it: the match state and the lobby both
+// carry the colour each phone chose, and the seat's own colour is only the
+// fallback for a table that never picked one.
+function colorIndexOf(seat) {
+  const player = pub && pub.players ? pub.players[seat] : null;
+  if (player && Number.isInteger(player.color)) return colorIndexFor(player.color);
+  const human = lobby && lobby.humans ? lobby.humans.find((p) => p.seat === seat) : null;
+  if (human && Number.isInteger(human.color)) return colorIndexFor(human.color);
+  return colorIndexFor(seat || 0);
+}
+
 function colorOf(seat) {
-  return COLORS[(seat || 0) % COLORS.length];
+  return PLAYER_COLORS[colorIndexOf(seat)];
+}
+
+// Every seat's colour in seat order, for team names and gradients.
+function tableColors() {
+  return pub && pub.players ? pub.players.map((p) => p.color) : null;
 }
 
 // The move trail is private: the big screen shows nothing until the card is
@@ -275,6 +290,7 @@ function paintPreview() {
   drawPreview(canvas, {
     count: pub.count,
     marbles: pub.marbles,
+    colors: pub.players.map((p) => p.color),
     seat,
     color: colorOf(seat),
     chosen: target.selected,
@@ -301,7 +317,7 @@ function soundButton() {
 
 function topbar(badge, isTurn) {
   if (!you) return '';
-  const colour = COLOR_NAMES[(you.seat || 0) % COLOR_NAMES.length];
+  const colour = COLOR_NAMES[Number.isInteger(you.color) ? you.color : you.seat || 0];
   // The colour is the player's identity at the table, so it is spelled out
   // next to the nameplated swatch rather than left as a bare dot.
   const sub =
@@ -309,9 +325,9 @@ function topbar(badge, isTurn) {
       ? `<span class="me-colour">${colour}</span> &middot; playing ${escapeHtml(
           you.controlName || ''
         )}'s marbles`
-      : `<span class="me-colour">${colour}</span> marbles &middot; Team ${you.team + 1}${
-          you.mercy ? ' &middot; mercy get-out' : ''
-        }`;
+      : `<span class="me-colour">${colour}</span> marbles &middot; ${escapeHtml(
+          teamName(you.team, (pub && pub.count) || 4, tableColors())
+        )}${you.mercy ? ' &middot; mercy get-out' : ''}`;
   return (
     `<div class="topbar">` +
     `<span class="me-swatch" aria-hidden="true"></span>` +
@@ -850,9 +866,36 @@ function renderLobby() {
   const bots = lobby.bots || 0;
   const board = lobby.boardSize;
   const readyCount = humans.filter((p) => p.ready).length;
+  const myColour = colorIndexOf(you.seat);
   const modeButton = (mode, title, sub) =>
     `<button class="lobby-opt ${lobby.mode === mode ? 'on' : ''}" data-act="mode" data-mode="${mode}">` +
     `<span class="t">${title}</span><span class="s">${sub}</span></button>`;
+
+  // Who is holding which colour. A ready phone has locked its colour, so that
+  // swatch is closed; a colour that is only chosen stays open until somebody
+  // confirms it, which is what "first to Ready gets it" means.
+  const holders = new Map();
+  for (const h of humans) {
+    const seen = holders.get(h.color);
+    if (!seen || (h.ready && !seen.ready)) holders.set(h.color, { name: h.name, ready: h.ready });
+  }
+  const colourGrid =
+    '<div class="colour-grid">' +
+    PLAYER_COLORS.map((hex, i) => {
+      const mine = i === myColour;
+      const holder = holders.get(i);
+      const locked = Boolean(holder && holder.ready && !mine);
+      const note = mine ? 'You' : locked ? 'Locked' : holder ? holder.name : 'Open';
+      return (
+        `<button class="colour-opt${mine ? ' on' : ''}${locked ? ' locked' : ''}"` +
+        ` data-act="color" data-color="${i}" aria-pressed="${mine}"` +
+        `${locked ? ' disabled' : ''}>` +
+        `<span class="dot" style="background:${hex}"></span>` +
+        `<span class="t">${COLOR_NAMES[i]}</span>` +
+        `<span class="s">${escapeHtml(note)}</span></button>`
+      );
+    }).join('') +
+    '</div>';
 
   const setup = you.isMaster
     ? `<div class="section-title">Board size</div><div class="lobby-options">` +
@@ -884,10 +927,12 @@ function renderLobby() {
     seriesLine() +
     `</div>` +
     setup +
+    `<div class="section-title">Your colour &middot; ${COLOR_NAMES[myColour]}</div>` +
+    colourGrid +
     `<div class="section-title">Players &middot; ${readyCount}/${humans.length} ready</div>` +
     `<div class="lobby-list">${rows}</div>` +
     `<button class="ready-btn ${you.ready ? 'on' : ''}" data-act="ready">${you.ready ? 'Ready \u2713 \u2014 tap to cancel' : 'Ready'}</button>` +
-    `<div class="lobby-foot">${you.ready ? 'Waiting for the other phones\u2026' : 'Cards are dealt once every phone is ready.'}</div>`;
+    `<div class="lobby-foot">${you.ready ? 'Colour locked in \u00b7 tap another colour to change it.' : 'Pick a colour, then Ready \u00b7 cards are dealt once every phone is ready.'}</div>`;
 }
 
 // Where this phone finished: winning team first, then marbles home, then the
@@ -929,18 +974,17 @@ function renderOver() {
     `<div class="over ${won ? 'won' : ''}">` +
     `<div class="over-tools">${soundButton()}</div>` +
     `<div class="over-kicker">${won ? 'Victory' : 'Game over'}</div>` +
-    `<h2>${won ? 'YOUR TEAM WINS!' : `TEAM ${team === null ? '?' : team + 1} WINS`}</h2>` +
+    `<h2>${won ? 'YOUR TEAM WINS!' : team === null ? 'GAME OVER' : `${escapeHtml(teamName(team, pub.count, tableColors()).toUpperCase())} WIN`}</h2>` +
     `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +
-    ` &middot; Team ${you.team + 1}</div>` +
+    ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count, tableColors())}"></span>` +
+    `${escapeHtml(teamName(you.team, pub.count, tableColors()))}</div>` +
     seriesLine() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
     `<button class="rematch-btn ${rematch.voted ? 'on' : ''}" data-act="rematch">` +
-    `${rematch.voted ? 'REMATCH VOTED \u2713' : 'VOTE FOR REMATCH'}</button>` +
-    (rematch.master
-      ? `<button class="exit-btn" data-act="exit">EXIT TO LOBBY</button>`
-      : '') +
-    `<div class="over-votes">${rematch.votes || 0}/${rematch.total || 0} voted` +
-    `${rematch.master ? ' \u00b7 your vote starts the next table' : ''}</div>` +
+    `${rematch.voted ? 'REMATCH VOTED \u2713' : 'REMATCH'}</button>` +
+    `<button class="exit-btn" data-act="exit">RETURN TO LOBBY</button>` +
+    `<div class="over-votes">${rematch.votes || 0}/${rematch.total || 0} voted for a rematch` +
+    ` \u00b7 every phone has to agree</div>` +
     `</div>`;
 }
 
@@ -1024,6 +1068,18 @@ root.addEventListener('click', (event) => {
     you.ready = !you.ready;
     render();
     send({ t: 'ready', ready: you.ready });
+    return;
+  }
+
+  // Picking a colour is also how a ready phone steps back out of Ready: the
+  // colour only becomes yours for good when you press Ready again.
+  if (act === 'color' && lobby) {
+    const index = Number(target.getAttribute('data-color'));
+    if (!Number.isInteger(index)) return;
+    you.color = index;
+    you.ready = false;
+    render();
+    send({ t: 'color', color: index });
     return;
   }
 

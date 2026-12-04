@@ -596,6 +596,11 @@
             awake || status()
           );
 
+          // Two phones pick colours that are neither their seat's own colour
+          // nor each other's, so the match's bot colours can be checked below.
+          w.__fire.message(22, { t: 'color', color: 5 }); // Noah: Orange
+          w.__fire.message(23, { t: 'color', color: 2 }); // Owen: Green
+
           // Two phones ready, the revived master still on Ready: the table waits
           // for her, then starts without her once she falls silent again.
           w.__fire.message(22, { t: 'ready', ready: true });
@@ -612,6 +617,18 @@
             'a ready table starts without the phone that went quiet',
             Boolean(started) && names.length === 4 && names[0] === 'Noah' && names[1] === 'Owen' && names.indexOf('Mia') < 0,
             names.length ? names.join(', ') : 'still waiting on the quiet master: ' + status()
+          );
+
+          // The phones keep the colours they picked and the bots take what is
+          // left, so every marble on the board is a different colour.
+          const colours = started ? started.data.pub.players.map((p) => p.color) : [];
+          log(
+            'the bots take the colours the phones left rather than their own',
+            colours.length === 4 &&
+              new Set(colours).size === 4 &&
+              colours[0] === 5 &&
+              colours[1] === 2,
+            colours.join(', ') || 'no match'
           );
         } finally {
           clearInterval(beat);
@@ -651,6 +668,60 @@
         w.__fire.connect(33);
         w.__fire.connect(34);
         await waitFor(() => (/4 phones/.test(status()) ? true : null), 3000);
+
+        // Colours belong to the phones, not to the seats: they are picked in the
+        // lobby, and the first phone to confirm one keeps it.
+        const latestLobby = () => {
+          const all = w.__fire.messages();
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            if (all[i].data && all[i].data.t === 'lobby') return all[i].data.lobby;
+          }
+          return null;
+        };
+        const seatColour = (seat) => {
+          const l = latestLobby();
+          const h = l && l.humans.find((p) => p.seat === seat);
+          return h ? h.color : null;
+        };
+
+        w.__fire.message(34, { t: 'color', color: 4 }); // Dee takes Purple
+        const picked = await waitFor(() => (seatColour(3) === 4 ? true : null), 1500);
+        log('a phone can pick its own colour in the lobby', Boolean(picked), 'Dee ' + seatColour(3));
+
+        // Two phones may want the same colour while neither has confirmed it.
+        w.__fire.message(33, { t: 'color', color: 4 }); // Cy also wants Purple
+        const shared = await waitFor(
+          () => (seatColour(2) === 4 && seatColour(3) === 4 ? true : null),
+          1500
+        );
+        log(
+          'two phones may choose one colour before either is ready',
+          Boolean(shared),
+          'Cy ' + seatColour(2) + ', Dee ' + seatColour(3)
+        );
+
+        // Ready is the claim: the first phone to press it keeps the colour, and
+        // the other moves to one that is still open.
+        w.__fire.message(33, { t: 'ready', ready: true });
+        const settled = await waitFor(
+          () => (seatColour(2) === 4 && seatColour(3) !== 4 && seatColour(3) !== null ? true : null),
+          2000
+        );
+        log(
+          'the first phone to confirm a colour keeps it and the other moves',
+          Boolean(settled),
+          'Cy ' + seatColour(2) + ', Dee ' + seatColour(3)
+        );
+
+        // A colour a ready phone has locked is closed to everybody else.
+        w.__fire.message(34, { t: 'color', color: 4 });
+        await sleep(200);
+        log(
+          'a colour a ready phone holds cannot be taken',
+          seatColour(3) !== 4,
+          'Dee ' + seatColour(3)
+        );
+
         for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'ready', ready: true });
 
         const rounds = () => (w.__ac && w.__ac.rounds) || [];
@@ -725,8 +796,18 @@
           return true;
         };
 
-        let over = null;
-        try {
+        // A rematch starts another match on this same screen, so the scripted
+        // table is a function the victory tests can call again.
+        async function playToEnd() {
+          // Seats stay put across a rematch, but the state stream starts over:
+          // rebuild the seat-to-phone map and forget the finished match.
+          devices.clear();
+          newest = null;
+          readNew();
+          for (const [deviceId, m] of latest) {
+            if (m.data.you && m.data.you.seat !== undefined) devices.set(m.data.you.seat, deviceId);
+          }
+          let over = null;
           for (let guard = 0; guard < 3000 && !over; guard += 1) {
             readNew();
             if (!newest) {
@@ -771,11 +852,15 @@
             }
             await sleep(0);
           }
-        } finally {
-          clearInterval(beat);
+          return over;
         }
+
+        const over = await playToEnd();
         log('a scripted table plays a whole match to a winner', Boolean(over), over ? 'hand ' + over.data.pub.handNumber : 'the match never finished');
-        if (!over) return;
+        if (!over) {
+          clearInterval(beat);
+          return;
+        }
 
         const team = over.data.pub.winnerTeam;
         const winners = over.data.pub.players.filter((p) => p.team === team);
@@ -785,10 +870,19 @@
         const withPicture = winners.filter((p) => p.seat < 2).length;
         const pictures = cards.filter((c) => c.querySelector('img')).length;
         const fallbacks = cards.filter((c) => c.querySelector('.winner-fallback')).length;
+        // Teams are named after the seat colours that play them, so a four-player
+        // team reads "Red & Green" and a six-player one adds a third colour.
+        const TEAM_COLOUR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'];
+        const teamWords = over.data.pub.players
+          .filter((p) => p.team === team)
+          .sort((a, b) => a.seat - b.seat)
+          .map((p) => TEAM_COLOUR_NAMES[p.color % TEAM_COLOUR_NAMES.length]);
+        const teamLabel =
+          teamWords.slice(0, -1).join(', ') + ' & ' + teamWords[teamWords.length - 1];
         log(
           'the winning team takes over the screen',
           Boolean(shown) &&
-            new RegExp(`^TEAM ${team + 1} WINS THE GAME!$`).test(title) &&
+            title === teamLabel.toUpperCase() + ' WIN THE GAME!' &&
             cards.length === winners.length &&
             winners.every((p, i) => cards[i].innerText.indexOf(p.name) >= 0),
           title + ' — ' + cards.map((c) => c.innerText.replace(/\s+/g, ' ').trim()).join(' | ')
@@ -846,8 +940,8 @@
           compact.join(' | ')
         );
 
-        // One phone voting is not enough; the master's vote sends the table back
-        // to the lobby with its seats intact.
+        // One phone voting is not enough: every phone still in the match has to
+        // agree before the next table starts.
         w.__fire.message(32, { t: 'rematch', vote: true });
         const tally = await waitFor(() => {
           const line = w.document.getElementById('victory-votes').textContent;
@@ -859,15 +953,20 @@
           tally || 'no vote was counted'
         );
 
-        w.__fire.clear();
-        w.__fire.message(31, { t: 'rematch', vote: true });
+        // Any one phone can send the whole table back to the lobby instead, and
+        // nobody has to be the master to do it.
+        w.__fire.message(33, { t: 'exit' });
         const lobbyBack = await waitFor(() => {
           const text = status();
           return victory().hidden && /Lobby/.test(text) ? text : null;
         }, 3000);
-        const lobbyMsg = w.__fire.messages().find((m) => m.data && m.data.t === 'lobby');
+        const lobbyMsg = w
+          .__fire.messages()
+          .slice()
+          .reverse()
+          .find((m) => m.data && m.data.t === 'lobby');
         log(
-          'the master starts the rematch and the table is back in the lobby',
+          'any phone can send the table back to the lobby',
           Boolean(lobbyBack) &&
             /4 phones/.test(lobbyBack) &&
             Boolean(lobbyMsg) &&
@@ -875,7 +974,9 @@
             lobbyMsg.data.lobby.humans.every((h) => !h.ready),
           (lobbyBack || 'still on the victory screen') +
             ' — ' +
-            (lobbyMsg ? lobbyMsg.data.lobby.humans.map((h) => h.name).join(', ') : 'no lobby message')
+            (lobbyMsg
+              ? lobbyMsg.data.lobby.humans.map((h) => h.name + ':' + h.color).join(', ')
+              : 'no lobby message')
         );
 
         // The same four phones ready again from the lobby: the rematch really is
@@ -894,6 +995,39 @@
             ? 'hand ' + second.data.pub.handNumber + ', homes ' + second.data.pub.players.map((p) => p.home).join('/')
             : 'no second match'
         );
+
+        // That second match is played out too, and this time every phone votes
+        // for the rematch: the next match deals straight away, on the same seats
+        // and with the same colours, without a trip through the lobby.
+        let unanimous = false;
+        let unanimityDetail = 'no second victory';
+        if (second) {
+          const secondOver = await playToEnd();
+          log(
+            'the second match also reaches a winner',
+            Boolean(secondOver),
+            secondOver ? 'hand ' + secondOver.data.pub.handNumber : 'the second match never finished'
+          );
+          if (secondOver) {
+            const seatsBefore = secondOver.data.pub.players.map((p) => p.name + ':' + p.color).join(', ');
+            const lobbyBefore = w.__fire.messages().filter((m) => m.data && m.data.t === 'lobby').length;
+            for (const id of [31, 32, 33, 34]) w.__fire.message(id, { t: 'rematch', vote: true });
+            const third = await waitFor(() => {
+              const s = lastState(w);
+              return s && s.data.pub.phase === 'playing' && s.data.pub.handNumber === 1 ? s : null;
+            }, 4000);
+            const lobbyAfter = w.__fire.messages().filter((m) => m.data && m.data.t === 'lobby').length;
+            const seatsAfter = third
+              ? third.data.pub.players.map((p) => p.name + ':' + p.color).join(', ')
+              : 'no next match';
+            unanimous =
+              Boolean(third) && lobbyAfter === lobbyBefore && seatsAfter === seatsBefore;
+            unanimityDetail =
+              seatsAfter + ' — lobby messages ' + lobbyBefore + ' → ' + lobbyAfter;
+          }
+        }
+        log('a unanimous rematch deals the next match without a trip to the lobby', unanimous, unanimityDetail);
+        clearInterval(beat);
       }
 
       // ----------------------------------------------------------------- phone
@@ -1033,9 +1167,9 @@
         w.__fire.message(0, {
           t: 'state',
           pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers },
-          you: { ...assistState.you, needAssistChoice: false, rematch: { votes: 0, total: 4, voted: false, master: true } },
+          you: { ...assistState.you, needAssistChoice: false, rematch: { votes: 0, total: 4, voted: false } },
         });
-        const overText = await waitFor(() => (/VOTE FOR REMATCH/.test(body()) ? body() : null), 1500);
+        const overText = await waitFor(() => (/REMATCH/.test(body()) ? body() : null), 1500);
         const overRows = [...w.document.querySelectorAll('.over-row')];
         log(
           'the phone shows its placement and the match stats after the game',
@@ -1046,11 +1180,16 @@
           (overText || '').slice(0, 110)
         );
 
+        // Every phone decides what comes next, not just the master: a rematch
+        // vote, or straight back to the lobby.
         const rematchBtn = w.document.querySelector('[data-act="rematch"]');
+        const exitBtn = w.document.querySelector('[data-act="exit"]');
         log(
-          'the master gets the rematch and exit buttons',
-          Boolean(rematchBtn) && Boolean(w.document.querySelector('[data-act="exit"]')),
-          rematchBtn ? rematchBtn.textContent.trim() : 'no rematch button'
+          'every phone gets the rematch and return-to-lobby buttons',
+          Boolean(rematchBtn) && Boolean(exitBtn) && /RETURN TO LOBBY/.test(exitBtn.textContent),
+          [rematchBtn && rematchBtn.textContent.trim(), exitBtn && exitBtn.textContent.trim()]
+            .filter(Boolean)
+            .join(' / ')
         );
 
         w.__fire.clear();
@@ -1060,6 +1199,67 @@
           'the rematch button sends the vote to the screen',
           Boolean(vote),
           vote ? JSON.stringify(vote.data) : 'nothing sent'
+        );
+
+        // The lobby's colour picker: six colours, the one this phone is playing
+        // marked, and any colour a ready phone has confirmed closed off.
+        w.__fire.clear();
+        w.__fire.message(0, {
+          t: 'lobby',
+          lobby: {
+            mode: 'auto',
+            boardSize: 4,
+            bots: 0,
+            humans: [
+              { seat: 0, name: 'Alice', color: 0, ready: false, master: true },
+              { seat: 1, name: 'Bob', color: 4, ready: true, master: false },
+              { seat: 2, name: 'Cy', color: 4, ready: false, master: false },
+            ],
+          },
+          you: {
+            seat: 0,
+            name: 'Alice',
+            color: 0,
+            isMaster: true,
+            ready: false,
+            series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+          },
+        });
+        await waitFor(() => (w.document.querySelectorAll('.colour-opt').length === 6 ? true : null), 1500);
+        const swatches = [...w.document.querySelectorAll('.colour-opt')];
+        const mine = swatches.find((b) => b.classList.contains('on'));
+        const closed = swatches.filter((b) => b.disabled).map((b) => b.getAttribute('data-color'));
+        log(
+          'the lobby offers every colour and closes the ones already confirmed',
+          swatches.length === 6 &&
+            Boolean(mine) &&
+            mine.getAttribute('data-color') === '0' &&
+            closed.length === 1 &&
+            closed[0] === '4',
+          swatches.map((b) => b.textContent.trim().replace(/\s+/g, ' ')).join(' | ') +
+            ' — locked ' +
+            closed.join('/')
+        );
+
+        w.__fire.clear();
+        const yellow = swatches.find((b) => b.getAttribute('data-color') === '3');
+        const red = swatches.find((b) => b.getAttribute('data-color') === '0');
+        if (red) red.click();
+        const sameColour = sentOf('color');
+        // Picking re-renders the lobby, so the swatches are found again before
+        // the next tap. Purple is locked by Bob, so only open colours go through.
+        const afterPick = [...w.document.querySelectorAll('.colour-opt')];
+        const open = afterPick.find((b) => b.getAttribute('data-color') === '3');
+        if (open) open.click();
+        else if (yellow) yellow.click();
+        const colourSent = await waitFor(() => sentOf('color').slice(-1)[0], 1000);
+        log(
+          'a colour that is still open can be picked and is sent to the screen',
+          Boolean(colourSent) &&
+            colourSent.data.color === 3 &&
+            sameColour.length === 1 &&
+            sameColour[0].data.color === 0,
+          'sent ' + JSON.stringify((colourSent && colourSent.data) || null)
         );
 
         // The hand stays visible while an opponent plays: no taps, full cards.
@@ -1297,7 +1497,7 @@
             isTurn: false,
             isMaster: true,
             team: 0,
-            rematch: { votes: 0, total: 4, voted: false, master: true },
+            rematch: { votes: 0, total: 4, voted: false },
           },
         });
         const overSound = await waitFor(() => w.document.querySelector('.over [data-act="sound"]'), 1200);

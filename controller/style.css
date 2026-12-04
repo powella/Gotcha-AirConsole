@@ -723,6 +723,71 @@ body::before {
   color: var(--gold);
 }
 
+/* Colour picking: two swatches a row, so the name and who is holding it still
+   fit on a phone held in one hand. */
+.colour-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.colour-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #131b26;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.colour-opt .dot {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.colour-opt .t {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colour-opt .s {
+  flex: 0 0 auto;
+  max-width: 46%;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colour-opt.on {
+  border-color: var(--gold);
+  background: #1d2213;
+}
+
+.colour-opt.on .t {
+  color: var(--gold);
+}
+
+/* A colour a ready phone has claimed: shown, but no longer on offer. */
+.colour-opt.locked {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .lobby-list {
   display: flex;
   flex-direction: column;
@@ -797,6 +862,7 @@ body::before {
 .win h2,
 .lobby-board b,
 .lobby-opt .t,
+.colour-opt .t,
 .lobby-row .name,
 .ready-btn,
 .primary,
@@ -903,6 +969,17 @@ body::before {
 .over-place b {
   font-family: var(--display);
   color: var(--text);
+}
+
+/* The team is a gradient of its partners' colours, so the phone shows that
+   gradient beside the name rather than one flat colour. */
+.over-place .team-swatch {
+  display: inline-block;
+  width: 22px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 999px;
+  vertical-align: middle;
 }
 
 .over-row {

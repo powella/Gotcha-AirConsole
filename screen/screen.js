@@ -16,10 +16,17 @@ import {
 } from '../shared/engine.js';
 import { buildBoard, positionOf } from '../shared/board.js';
 import { BOT_STYLES, botChoice, botStyleFor } from '../shared/bots.js';
-import { HOME_HOLES, teamOf } from '../shared/config.js';
+import {
+  COLOR_NAMES,
+  HOME_HOLES,
+  PLAYER_COLORS,
+  colorIndexFor,
+  teamColors,
+  teamName,
+  teamOf,
+} from '../shared/config.js';
 import { restorableSeat } from '../shared/seats.js';
 
-const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
 // Bay tints: a lighter shade of the same hue used for the base bays, which
 // need extra brightness to hold up when empty. Blue, purple and orange sit
 // darker than red, green and yellow, so their tints are raised furthest.
@@ -140,7 +147,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-02 home row';
+const BUILD = '2026-12-04 team colours';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -191,8 +198,26 @@ function rgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+// The colour a seat is playing: the one its phone picked in the lobby, carried
+// into the match on the player record. A seat nobody coloured falls back to its
+// own colour, which is how the table looked before colours were pickable.
+function colorIndexOf(seat) {
+  const player = game && game.players ? game.players[seat] : null;
+  if (player && Number.isInteger(player.color)) return colorIndexFor(player.color);
+  const rec = seats[seat];
+  if (rec && Number.isInteger(rec.color)) return colorIndexFor(rec.color);
+  return colorIndexFor(seat);
+}
+
 function colorOf(seat) {
-  return COLORS[seat % COLORS.length];
+  return PLAYER_COLORS[colorIndexOf(seat)];
+}
+
+// Every seat's colour in seat order: the team names and gradients are built
+// from what the table chose, not from the seat numbers.
+function seatColors() {
+  const count = game ? game.count : seats.length;
+  return Array.from({ length: count }, (_, seat) => colorIndexOf(seat));
 }
 
 // Lighten a seat colour toward white; the home row fades up with it.
@@ -798,6 +823,67 @@ function repackSeats() {
   });
 }
 
+// The colours a set of seats is holding, whoever they are.
+function heldColors(records) {
+  return new Set(records.map((rec) => colorIndexOf(rec.seat)));
+}
+
+// Every colour nobody is holding, lowest first.
+function openColors(taken) {
+  const open = [];
+  for (let i = 0; i < PLAYER_COLORS.length; i += 1) {
+    if (!taken.has(i)) open.push(i);
+  }
+  return open;
+}
+
+// The colours the bots take: everything the phones are not holding. The lobby
+// preview and the match itself ask the same function, so a bot can never be
+// drawn in a colour a player already owns.
+function spareColorIndexes(live, size) {
+  return openColors(heldColors(live.slice(0, size)));
+}
+
+// The first colour nobody else at the table is holding. With six colours and
+// six phones there is always one free for the phone being moved, so a player is
+// never left without a colour.
+function freeColor(rec) {
+  const open = openColors(heldColors(liveSeats().filter((s) => s !== rec)));
+  return open.length ? open[0] : colorIndexOf(rec.seat);
+}
+
+// A phone's colour choice. Choosing is not owning it yet, so two phones may
+// want the same colour while neither has confirmed; Ready is what settles it.
+// Picking a colour while ready also steps back out of Ready, which is how a
+// player switches after confirming.
+function pickColor(rec, index) {
+  if (game) return;
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= PLAYER_COLORS.length) return;
+  const locked = liveSeats().some((s) => s !== rec && s.ready && colorIndexOf(s.seat) === i);
+  if (locked) return;
+  if (rec.ready) rec.ready = false;
+  rec.color = i;
+  logConn(`device ${rec.deviceId} picked ${COLOR_NAMES[i]} (${rec.name})`);
+}
+
+// Ready confirms the colour: a phone that was only holding it has to move on to
+// one that is still open.
+function lockColor(rec) {
+  const mine = colorIndexOf(rec.seat);
+  // A phone that confirmed this colour first owns it; confirming it second
+  // sends this phone to a colour that is still open.
+  if (liveSeats().some((s) => s !== rec && s.ready && colorIndexOf(s.seat) === mine)) {
+    rec.color = freeColor(rec);
+    return;
+  }
+  for (const other of liveSeats()) {
+    if (other === rec || other.ready) continue;
+    if (colorIndexOf(other.seat) !== mine) continue;
+    other.color = freeColor(other);
+  }
+}
+
 function handleConnect(deviceId) {
   markAlive(deviceId);
   let rec = seats.find((s) => s.deviceId === deviceId);
@@ -830,6 +916,9 @@ function handleConnect(deviceId) {
     };
     seats.push(rec);
     repackSeats();
+    // The newcomer takes the first colour nobody else is holding, which is the
+    // old seat-by-seat colouring until somebody picks a different one.
+    rec.color = freeColor(rec);
     logConn(`device ${deviceId} joined the lobby as ${rec.name}`);
   } else {
     logConn(`device ${deviceId} came back to the lobby (${rec.name})`);
@@ -1003,11 +1092,11 @@ function lobbyPayload() {
     mode: lobbyMode,
     boardSize: size,
     bots: Math.max(0, size - live.length),
-    masterSeat: master,
     audio: audioPayload(),
     humans: live.map((rec) => ({
       seat: rec.seat,
       name: rec.name,
+      color: colorIndexOf(rec.seat),
       ready: Boolean(rec.ready),
       master: rec.seat === master,
     })),
@@ -1035,13 +1124,39 @@ function signalRound(players) {
   airconsole.setActivePlayers(players);
 }
 
-function startMatch(live, count) {
+function startMatch(live, count, keepSeats = false) {
   // A finished series is never extended: the next match opens a fresh one.
   if (series.complete) resetSeries();
   seriesRecorded = false;
-  seats = live.map((rec, i) => ({ ...rec, seat: i, bot: Boolean(rec.bot), online: true }));
-  for (let i = seats.length; i < count; i += 1) {
-    seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
+  if (keepSeats) {
+    // A rematch from the victory card keeps every phone in its own seat, so the
+    // team, the colour and the seat number all survive the restart. A seat whose
+    // phone has gone is played by a bot.
+    const bySeat = new Map(live.map((rec) => [rec.seat, rec]));
+    seats = [];
+    for (let i = 0; i < count; i += 1) {
+      const rec = bySeat.get(i);
+      seats.push(
+        rec
+          ? { ...rec, seat: i, bot: false, online: true }
+          : { deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true }
+      );
+    }
+  } else {
+    seats = live.map((rec, i) => ({ ...rec, seat: i, bot: Boolean(rec.bot), online: true }));
+    for (let i = seats.length; i < count; i += 1) {
+      seats.push({ deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true });
+    }
+  }
+  // No two marbles on the board share a colour: the phones keep what they
+  // picked, and the bots take whatever is left over, in seat order.
+  const humans = seats.filter((s) => !s.bot);
+  for (const s of humans) s.color = colorIndexFor(Number.isInteger(s.color) ? s.color : s.seat);
+  const spare = spareColorIndexes(humans, count);
+  for (const s of seats) {
+    if (!s.bot) continue;
+    const spareIndex = spare.shift();
+    s.color = spareIndex === undefined ? colorIndexFor(s.seat) : spareIndex;
   }
   focusMarble = null;
   turnKey = '';
@@ -1054,7 +1169,7 @@ function startMatch(live, count) {
   lastTurnKey = '';
   lastPhase = 'playing';
   prevHome = {};
-  game = createGame(count, seats.map((s) => s.name));
+  game = createGame(count, seats.map((s) => s.name), seats.map((s) => s.color));
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
   resetVisual();
@@ -1149,12 +1264,16 @@ function recordSeries() {
 
 function seriesSummary() {
   if (!series.games) return '';
+  const count = game ? game.count : 4;
   const [a, b] = series.wins;
   if (series.complete) {
-    return a > b ? `Team 1 takes the series ${a}\u2013${b}` : `Team 2 takes the series ${b}\u2013${a}`;
+    return a > b
+      ? `${teamName(0, count, seatColors())} take the series ${a}\u2013${b}`
+      : `${teamName(1, count, seatColors())} take the series ${b}\u2013${a}`;
   }
   if (a === b) return `Series level ${a}\u2013${b} \u00b7 first to ${SERIES_TARGET}`;
-  return `Team ${a > b ? 1 : 2} leads ${Math.max(a, b)}\u2013${Math.min(a, b)} \u00b7 first to ${SERIES_TARGET}`;
+  const leader = a > b ? 0 : 1;
+  return `${teamName(leader, count, seatColors())} lead ${Math.max(a, b)}\u2013${Math.min(a, b)} \u00b7 first to ${SERIES_TARGET}`;
 }
 
 function renderSeries() {
@@ -1175,7 +1294,7 @@ function renderSeries() {
         ).join('');
         return (
           `<div class="series-row ${lead === team ? 'lead' : ''}">` +
-          `<span class="team">Team ${team + 1}</span>` +
+          `<span class="team">${escapeHtml(teamName(team, game ? game.count : 4, seatColors()))}</span>` +
           `<span class="pips">${pips}</span>` +
           `<span class="score">${wins}</span></div>`
         );
@@ -1227,7 +1346,7 @@ function winnerCard(seat) {
       .join('')
       .toUpperCase() || '?';
   return (
-    `<div class="winner-card">` +
+    `<div class="winner-card" style="--ring:${colorOf(seat)}">` +
     (picture
       ? `<img src="${escapeHtml(picture)}" alt="${escapeHtml(name)}" />`
       : `<div class="winner-fallback">${escapeHtml(initials)}</div>`) +
@@ -1263,7 +1382,7 @@ function updateVictoryVotes() {
   const phones = rematchPhones().length;
   victoryVotes.textContent = `${rematchVotes.size} of ${phones} phone${
     phones === 1 ? '' : 's'
-  } voted for a rematch \u00b7 the master's vote starts it`;
+  } voted for a rematch \u00b7 every phone starts the next match`;
 }
 
 function showVictory() {
@@ -1273,14 +1392,25 @@ function showVictory() {
     return;
   }
   const team = game.winnerTeam;
+  const count = game.count;
   const winners = winningSeats();
-  const colour = winners.length ? colorOf(winners[0]) : '#ffd257';
-  victoryEl.style.setProperty('--team', colour);
-  victoryTitle.textContent = team === null ? 'GAME OVER' : `TEAM ${team + 1} WINS THE GAME!`;
+  // A team has no single colour: its identity is the gradient between the seats
+  // that play it, so the wash, the card borders and the confetti all carry both
+  // partners' colours instead of one averaged shade.
+  const colours = team === null ? ['#ffd257'] : teamColors(team, count, seatColors());
+  victoryEl.style.setProperty('--team', colours[0]);
+  victoryEl.style.setProperty('--team-gradient', `linear-gradient(100deg, ${colours.join(', ')})`);
+  // The colour names and the shout take a line each. Left to wrap on its own,
+  // a four-player table stranded "GAME!" by itself and a six-player one only
+  // just fitted its three colours, so the break is part of the headline now.
+  victoryTitle.innerHTML =
+    team === null
+      ? 'GAME OVER'
+      : `${escapeHtml(teamName(team, count, seatColors()).toUpperCase())} <span class="win-line">WIN THE GAME!</span>`;
   victorySub.textContent =
     team === null
       ? 'The match is over.'
-      : `Every marble on Team ${team + 1} came home on hand ${game.handNumber}.`;
+      : `Every marble on the ${teamName(team, count, seatColors())} team came home on hand ${game.handNumber}.`;
   victoryWinners.innerHTML = winners.map(winnerCard).join('');
   victoryStats.innerHTML = statRows();
   victorySeries.hidden = series.games === 0;
@@ -1289,7 +1419,7 @@ function showVictory() {
   const back = document.createElement('button');
   back.className = 'gold';
   back.textContent = 'BACK TO LOBBY';
-  back.onclick = rematchNow;
+  back.onclick = leaveTable;
   victoryActions.appendChild(back);
   // The credits are readable from the celebration too, without giving up the
   // rematch vote or the winning table underneath.
@@ -1301,7 +1431,7 @@ function showVictory() {
   victoryShown = true;
   victoryEl.hidden = false;
   victoryEl.classList.remove('fading');
-  startConfetti(colour);
+  startConfetti(colours);
 }
 
 function hideVictory(fade) {
@@ -1322,33 +1452,50 @@ function hideVictory(fade) {
   }, 460);
 }
 
-// One vote is enough when it comes from the master; otherwise the whole table
-// has to agree. Either way the seats survive, so nobody reconnects.
+// The phones decide what happens after the last marble: a rematch needs every
+// phone still in the match to vote for one, and any single phone can send the
+// table back to the lobby instead. Either way the seats survive, so nobody has
+// to reconnect.
 function voteRematch(rec) {
   if (!game || game.phase !== 'over' || rematchVotes.has(rec.deviceId)) return;
   rematchVotes.add(rec.deviceId);
   const phones = rematchPhones();
   logConn(`device ${rec.deviceId} voted for a rematch (${rematchVotes.size}/${phones.length})`);
-  const master = seats.find((s) => s.seat === masterSeat());
   const unanimous = phones.length > 0 && phones.every((s) => rematchVotes.has(s.deviceId));
-  if (unanimous || (master && master.deviceId === rec.deviceId)) {
-    rematchNow();
+  if (unanimous) {
+    startRematch();
     return;
   }
   sendAll();
 }
 
-function rematchNow() {
+// Every phone said rematch: the next match deals straight away on the same
+// seats, so players keep their colour and their team, and the series carries on.
+function startRematch() {
   if (!game) return;
-  logConn('the table is going back to the lobby for a rematch');
+  const count = game.count;
+  const live = rematchPhones();
+  if (live.length === 0) {
+    leaveTable();
+    return;
+  }
+  logConn('every phone voted for a rematch \u2014 the next match starts on the same seats');
+  startMatch(live, count, true);
+}
+
+// One phone asking for the lobby is enough; the seats stay, so a table can
+// re-pick colours and start again without anybody reconnecting.
+function leaveTable() {
+  if (!game) return;
+  logConn('a phone sent the table back to the lobby');
   resetToLobby();
 }
 
 // ------------------------------------------------------------------ confetti
 
-function startConfetti(teamColour) {
+function startConfetti(teamColours) {
   stopConfetti();
-  const colours = ['#ffd257', '#ffe9a3', '#fff6d8', teamColour];
+  const colours = ['#ffd257', '#ffe9a3', '#fff6d8', ...teamColours];
   confetti = Array.from({ length: 150 }, () => ({
     x: Math.random(),
     y: -Math.random() * 1.1,
@@ -1434,6 +1581,7 @@ function sendLobbyTo(deviceId) {
     you: {
       seat: rec.seat,
       name: rec.name,
+      color: colorIndexOf(rec.seat),
       isMaster: rec.seat === masterSeat(),
       ready: Boolean(rec.ready),
       series: seriesFor(teamOf(rec.seat)),
@@ -1465,7 +1613,6 @@ function sendAll() {
         votes: rematchVotes.size,
         total: phones.length,
         voted: rematchVotes.has(rec.deviceId),
-        master: over && rec.seat === masterSeat(),
       };
       you.series = seriesFor(game.players[rec.seat].team);
       // The master's phone owns the room's volume, so every phone is told who
@@ -1551,8 +1698,15 @@ function handleMessage(deviceId, data) {
 
   if (!game) {
     if (data.t === 'ready') {
+      const wasReady = rec.ready;
       rec.ready = Boolean(data.ready);
+      // Ready is the claim: the colour is locked in and anyone who had only
+      // chosen it moves to one that is still open.
+      if (rec.ready && !wasReady) lockColor(rec);
       if (!beginIfReady()) sendAll();
+    } else if (data.t === 'color') {
+      pickColor(rec, data.color);
+      sendAll();
     } else if (data.t === 'mode') {
       if (rec.seat !== masterSeat()) return;
       lobbyMode = data.mode === 'six' ? 'six' : 'auto';
@@ -1571,10 +1725,7 @@ function handleMessage(deviceId, data) {
   if (game.phase === 'over') {
     // The match is done, but the phones still decide what happens next.
     if (data.t === 'rematch') voteRematch(rec);
-    else if (data.t === 'exit') {
-      if (rec.seat === masterSeat()) rematchNow();
-      else flashError(deviceId, 'Only the master can close the table.');
-    }
+    else if (data.t === 'exit') leaveTable();
     return;
   }
 
@@ -2484,9 +2635,19 @@ function drawLobby(now) {
     master: rec.seat === master,
     bot: false,
   }));
+  // The bots are shown in the colours they will actually play, which are the
+  // ones the phones left over rather than the filler seat's own colour.
+  const spare = spareColorIndexes(live, size);
   while (cards.length < size) {
     const i = cards.length;
-    cards.push({ name: `Bot ${i + 1}`, ready: true, color: colorOf(i), master: false, bot: true });
+    const spareIndex = spare[i - live.slice(0, size).length];
+    cards.push({
+      name: `Bot ${i + 1}`,
+      ready: true,
+      color: PLAYER_COLORS[spareIndex === undefined ? colorIndexFor(i) : spareIndex],
+      master: false,
+      bot: true,
+    });
   }
 
   const w = 246;
@@ -2518,9 +2679,11 @@ function drawLobby(now) {
           : 'rgba(120,150,190,0.3)';
       ctx.stroke();
 
+      // A bot's dot carries its marble colour too, just dimmer: it is the
+      // colour it will play, not a decoration.
       ctx.beginPath();
       ctx.arc(x + 28, y + 38, 9, 0, TAU);
-      ctx.fillStyle = item.bot ? 'rgba(150,170,195,0.32)' : item.color;
+      ctx.fillStyle = item.bot ? rgba(item.color, 0.55) : item.color;
       ctx.fill();
 
       ctx.textAlign = 'left';
@@ -2711,7 +2874,7 @@ function updatePanel() {
 
   panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Back to lobby</button>' : '';
   const again = document.getElementById('again');
-  if (again) again.onclick = rematchNow;
+  if (again) again.onclick = leaveTable;
 }
 
 function escapeHtml(text) {

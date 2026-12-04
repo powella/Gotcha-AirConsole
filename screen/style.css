@@ -502,6 +502,7 @@ button.gold {
   justify-content: center;
   overflow: hidden;
   --team: var(--gold);
+  --team-gradient: var(--team);
   background: linear-gradient(180deg, #0b1119 0%, #070a10 55%, #04060a 100%);
   opacity: 1;
   transition: opacity 0.45s ease;
@@ -515,13 +516,17 @@ button.gold {
   opacity: 0;
 }
 
-/* The winning team's colour washes in from the top of the screen. */
+/* The winning team's colours wash in from the top of the screen: its two (or
+   three) seat colours as one gradient, faded out by the mask. Browsers without
+   masks simply show the same gradient more faintly. */
 #victory::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 6%, var(--team) 0%, transparent 60%);
-  opacity: 0.34;
+  background: var(--team-gradient);
+  opacity: 0.3;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 62%);
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 62%);
   pointer-events: none;
 }
 
@@ -570,6 +575,12 @@ button.gold {
   text-shadow: 0 0 18px var(--team), 0 0 46px rgba(0, 0, 0, 0.6);
 }
 
+/* "BLUE & YELLOW" over "WIN THE GAME!": the shout gets its own line instead of
+   wrapping wherever it runs out of room. */
+#victory-title .win-line {
+  display: block;
+}
+
 .victory-sub {
   margin: 0;
   font-size: 0.875rem;
@@ -590,8 +601,12 @@ button.gold {
   width: 14.5rem;
   padding: 16px 16px 14px;
   border-radius: 22px;
-  border: 2px solid var(--team);
-  background: linear-gradient(180deg, rgba(18, 24, 35, 0.94), rgba(9, 13, 19, 0.96));
+  /* A gradient border in the team's own colours: the two partner cards share
+     the same sweep instead of each claiming one colour. */
+  border: 2px solid transparent;
+  background:
+    linear-gradient(180deg, rgba(18, 24, 35, 0.94), rgba(9, 13, 19, 0.96)) padding-box,
+    var(--team-gradient) border-box;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 44px -14px var(--team);
   animation: winnerIn 0.55s cubic-bezier(0.2, 0.9, 0.25, 1) both;
 }
@@ -618,7 +633,9 @@ button.gold {
   height: 9.125rem;
   margin: 0 auto 12px;
   border-radius: 50%;
-  border: 4px solid var(--team);
+  /* Each partner's face is ringed in their own marble colour, which is the
+     colour the shared gradient is made of. */
+  border: 4px solid var(--ring, var(--team));
   background: #0f1620;
   object-fit: cover;
 }
@@ -733,6 +750,27 @@ button.gold {
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+/* A 720p set is the smallest TV this meets: tighten the celebration's spacing
+   there so the winners, the table and the rematch line still fit on screen
+   instead of the card becoming something nobody can scroll. */
+@media (max-height: 820px) {
+  .victory-card {
+    padding: 12px 22px 14px;
+  }
+
+  .victory-winners {
+    margin: 14px 0 4px;
+  }
+
+  .victory-actions {
+    margin-top: 12px;
+  }
+
+  .victory-votes {
+    margin-top: 6px;
+  }
 }
 
 @media (max-width: 900px), (orientation: portrait) {

@@ -6,10 +6,9 @@
 // destination rather than the whole board, so it stays readable on a phone.
 
 import { buildBoard, positionOf } from '../shared/board.js';
-import { TRACK_LENGTHS } from '../shared/config.js';
+import { TRACK_LENGTHS, colorFor } from '../shared/config.js';
 
 const TAU = Math.PI * 2;
-const COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
 const cache = new Map();
 
 function boardFor(count) {
@@ -48,7 +47,10 @@ function pathPoints(board, marbles, option) {
 // state: { count, marbles, seat, color, chosen, options }
 export function drawPreview(canvas, state) {
   if (!canvas || !state) return;
-  const { count = 4, marbles = [], seat = 0, color = '#ffe93f' } = state;
+  const { count = 4, marbles = [], seat = 0, color = '#ffe93f', colors = null } = state;
+  // Rivals are drawn in the colours their phones picked, which are not always
+  // the colours of their seats.
+  const colorAt = (s) => colorFor(Array.isArray(colors) && Number.isInteger(colors[s]) ? colors[s] : s);
   const options = (state.options || []).filter((option) => option && option.path && option.path.length);
   const swap = state.chosen && state.chosen.type === 'swap' ? state.chosen : null;
   const chosen = swap ? null : state.chosen || null;
@@ -125,7 +127,7 @@ export function drawPreview(canvas, state) {
       // Every marble is public on the TV, so the private view shows them all;
       // rivals keep their own seat colour so the trail is easy to judge.
       c.globalAlpha = s === seat ? 0.9 : 0.55;
-      c.fillStyle = s === seat ? color : COLORS[s % COLORS.length];
+      c.fillStyle = s === seat ? color : colorAt(s);
       c.fill();
     });
   });

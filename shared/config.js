@@ -26,6 +26,63 @@ export function teamOf(seat) {
   return seat % 2;
 }
 
+// A seat owns a colour, so a team is never just "Team 1": it is the colours of
+// the seats that play it. Seats 0/2/4 (red, green, purple) sit opposite
+// 1/3/5 (blue, yellow, orange).
+export const PLAYER_COLORS = ['#ff5d5d', '#49a7ff', '#39d98a', '#ffe93f', '#b07bff', '#f4621f'];
+export const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'];
+
+// Seats fall back to their own colour when the table has not picked one, so a
+// room that just taps Ready plays exactly the colours it always did.
+export function colorIndexFor(seat) {
+  const n = PLAYER_COLORS.length;
+  const value = Number(seat);
+  const i = Number.isFinite(value) ? Math.trunc(value) : 0;
+  return ((i % n) + n) % n;
+}
+
+export function colorFor(seat) {
+  return PLAYER_COLORS[colorIndexFor(seat)];
+}
+
+// The seats on a team, in seat order, so a four-player team reads red/green and
+// a six-player one red/green/purple.
+export function teamSeats(team, count) {
+  const size = count === 6 ? 6 : 4;
+  const seats = [];
+  for (let seat = team; seat < size; seat += 2) seats.push(seat);
+  return seats;
+}
+
+// The colours a team actually plays. `colors` is the table's own assignment,
+// one entry per seat (that is what players pick in the lobby); without it the
+// seats fall back to their default colours.
+export function teamColorIndexes(team, count, colors) {
+  return teamSeats(team, count).map((seat) => {
+    const picked = colors && colors[seat];
+    return colorIndexFor(picked === undefined || picked === null ? seat : picked);
+  });
+}
+
+export function teamColors(team, count, colors) {
+  return teamColorIndexes(team, count, colors).map((i) => PLAYER_COLORS[i]);
+}
+
+// "Red & Green", or "Red, Green & Purple" at a six-player table, named after
+// the colours those seats chose rather than the seats themselves.
+export function teamName(team, count, colors) {
+  if (team !== 0 && team !== 1) return 'No team';
+  const names = teamColorIndexes(team, count, colors).map((i) => COLOR_NAMES[i]);
+  if (names.length <= 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
+}
+
+// The team's identity as a CSS gradient: the partners' colours run into each
+// other, so a pair is visible as both seats rather than one averaged shade.
+export function teamGradient(team, count, colors, angle = '100deg') {
+  return `linear-gradient(${angle}, ${teamColors(team, count, colors).join(', ')})`;
+}
+
 export function startIndexOf(seat, count, trackLength) {
   return Math.round((seat * trackLength) / count) % trackLength;
 }
