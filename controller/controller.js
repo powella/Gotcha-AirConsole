@@ -613,10 +613,18 @@ function renderWaiting() {
   const turnPlayer = pub.players[pub.turnSeat];
   const badge = you.finished ? 'Home' : `${pub.handSize} cards`;
   const handCount = (you.hand || []).length;
+  // A waiting phone shows the move it just missed under the player who is
+  // thinking now, so the table reads as a sequence rather than a guess.
+  const last = pub.lastPlay;
   root.innerHTML =
     topbar(badge, false) +
     `<div class="waiting"><b>${escapeHtml(turnPlayer ? turnPlayer.name : 'Someone')}</b> is playing&hellip;` +
-    `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}</div>` +
+    `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}` +
+    (last
+      ? `<div class="last-play"><span class="chip" style="background:${colorOf(last.seat)}"></span>` +
+        `${escapeHtml(last.text)}</div>`
+      : '') +
+    `</div>` +
     handOnlyHtml('Your hand') +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }

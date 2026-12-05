@@ -27,7 +27,8 @@ a four-player table.
 
 The turn clock keeps the table moving, and it is on the phone as well as the TV: every
 phone shows how long the acting player has left, and the countdown turns amber and buzzes
-in the last ten seconds. Run it out and the log says so — "ran out of time, so the table
+in the last ten seconds. A waiting phone also names the last card played, under the player
+whose turn it is. Run it out and the log says so — "ran out of time, so the table
 played for them" — before the house plays that turn. The phone of the player whose turn it
 is also shows a colour stripe, a ringed swatch and the colour's name, so nobody argues
 about whose turn it was.

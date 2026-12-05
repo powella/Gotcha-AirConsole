@@ -81,6 +81,9 @@ export function createGame(count, names) {
     dealing: false,
     dealSeq: 0,
     winnerTeam: null,
+    // The last card on the table, published so a waiting phone can say what it
+    // just missed instead of only whose turn it is.
+    lastPlay: null,
     log: [],
     seq: 0,
     selection: {},
@@ -96,7 +99,9 @@ export function createGame(count, names) {
 
 export function dealHand(g) {
   // Every hand opens with a shuffle and a deal the whole table can see; the
-  // screen clears it once the cards have landed (see finishDealing).
+  // screen clears it once the cards have landed (see finishDealing). A new hand
+  // also clears the last play: the previous hand's card is no longer news.
+  g.lastPlay = null;
   g.dealing = true;
   g.dealSeq = (g.dealSeq || 0) + 1;
   const size = handSizeFor(g.count, g.handCycle);
@@ -409,6 +414,9 @@ export function playOption(g, seat, cardIdx, key, alloc) {
 
   const targetName = controlSeat === seat ? '' : ` for ${g.players[controlSeat].name}`;
   logEvent(g, `${player.name} plays ${cardLabel(card)}${targetName}.`);
+  // The phone's own line is shorter than the log's: a waiting player only needs
+  // the card and who played it, not who it was played for.
+  g.lastPlay = { seat: player.seat, text: `${player.name} played ${cardLabel(card)}` };
 
   checkPlayerDone(g, controlSeat);
   if (g.phase !== 'over') advanceTurn(g);
@@ -435,6 +443,10 @@ export function tossHand(g, seat) {
   if (trapped) player.stuck += 1;
   else player.stuck = 0;
   logEvent(g, `${player.name} throws in ${count} card${count === 1 ? '' : 's'}.`);
+  g.lastPlay = {
+    seat: player.seat,
+    text: `${player.name} threw in ${count} card${count === 1 ? '' : 's'}`,
+  };
   advanceTurn(g);
   return { ok: true };
 }
@@ -566,6 +578,10 @@ export function publicView(g, opts = {}) {
       handCount: (g.hands[p.seat] || []).length,
       tossed: Boolean(g.tossed[p.seat]),
     })),
+    // The one move a phone shows under the acting player: shorter than the log
+    // line, but it names the card and who played it, and the seat gives the
+    // phone the colour to put beside it.
+    lastPlay: g.lastPlay ? { seat: g.lastPlay.seat, text: g.lastPlay.text } : null,
     // The panel log is the tall, quiet part of the side rail on a TV, so it
     // carries more history than a phone-sized list would ever show.
     log: g.log.slice(-14).map((entry) => entry.text),

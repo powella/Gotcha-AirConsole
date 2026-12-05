@@ -1315,6 +1315,30 @@
           clockGone || 'the clock is still on screen'
         );
 
+        // The last card played sits under the player who is thinking now, so a
+        // waiting phone can follow the hand without looking up at the TV.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: {
+            ...assistState.pub,
+            turnSeat: 1,
+            lastPlay: { seat: 2, name: 'Cy', text: 'Cy played 5\u2665' },
+          },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const lastPlayNode = await waitFor(() => w.document.querySelector('.last-play'), 1500);
+        log(
+          'the waiting phone shows the last card played',
+          Boolean(lastPlayNode) &&
+            /Cy played 5\u2665/.test(lastPlayNode.textContent) &&
+            Boolean(lastPlayNode.closest('.waiting')),
+          lastPlayNode
+            ? lastPlayNode.textContent.replace(/\s+/g, ' ').trim() +
+              ' in ' +
+              (lastPlayNode.closest('.waiting') ? 'the waiting block' : 'the page body')
+            : 'no last play on the phone'
+        );
+
         // Haptics: the same two patterns the capture feedback uses.
         const vibes = () => w.__fire.messages().filter((m) => m.kind === 'vibrate').map((m) => m.pattern);
 
@@ -2029,6 +2053,21 @@
             forcedHits +
             ' forced' +
             (sim.phase === 'over' ? ', team ' + (sim.winnerTeam + 1) + ' won' : ', match unfinished')
+        );
+
+        // The last card played is published with the table state, which is where
+        // a waiting phone gets the line it draws.
+        const lastTable = botTable([{ id: '1S3', rank: '3', suit: 'S' }], [[0, 0, 0]]);
+        const lastEntry = engine.personalView(lastTable, 0).cards[0];
+        const lastKey = lastEntry && lastEntry.options[0] ? lastEntry.options[0].key : null;
+        if (lastKey) engine.playOption(lastTable, 0, 0, lastKey);
+        const lastView = engine.publicView(lastTable);
+        log(
+          'the table view carries the last card played',
+          Boolean(lastView.lastPlay) &&
+            lastView.lastPlay.seat === 0 &&
+            /P1 played 3/.test(lastView.lastPlay.text),
+          lastView.lastPlay ? lastView.lastPlay.text : 'no last play in the view'
         );
       }
 
