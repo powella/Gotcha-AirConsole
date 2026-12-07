@@ -1138,6 +1138,28 @@ body::before {
   color: var(--gold);
 }
 
+/* The master's own control: lift the result card so the TV can show the
+   finished board, then bring it back. Quiet until it is on. */
+.review-btn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 210, 87, 0.5);
+  background: transparent;
+  color: var(--gold);
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 1.4px;
+  cursor: pointer;
+}
+
+.review-btn.on {
+  background: var(--gold);
+  color: #1a1405;
+  font-weight: 800;
+}
+
 .exit-btn {
   width: 100%;
   margin-top: 8px;

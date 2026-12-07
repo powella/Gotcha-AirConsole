@@ -787,7 +787,8 @@ function helpHtml() {
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
     `the match. Your team is home once every seat on it has finished: two at a four-player table, ` +
     `three at six. Then every player votes on a rematch, and the first team to win three matches ` +
-    `takes the series.</p>` +
+    `takes the series. The win is flashed on the TV before the result card appears, and the ` +
+    `master can send the TV back to the final board to look at it.</p>` +
     `<h3>Bots</h3>` +
     `<p class="help-line">Empty seats are played by bots, and each one has its own temper: some play it ` +
     `balanced, some guard their marbles, some hunt <b>Gotchas</b>. None of them will send their own ` +
@@ -1100,6 +1101,12 @@ function renderOver() {
     `${escapeHtml(teamName(you.team, pub.count))}</div>` +
     seriesLine() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
+    // The master owns the TV's result card: they can lift it to put the finished
+    // board back up for a look, and bring the result back afterwards.
+    (you.isMaster
+      ? `<button class="review-btn ${pub.review ? 'on' : ''}" data-act="review">` +
+        `${pub.review ? 'SHOW THE RESULT' : 'REVIEW THE FINAL BOARD'}</button>`
+      : '') +
     `<button class="rematch-btn ${rematch.voted ? 'on' : ''}" data-act="rematch">` +
     `${rematch.voted ? 'REMATCH VOTED \u2713' : 'REMATCH'}</button>` +
     `<button class="exit-btn" data-act="exit">RETURN TO LOBBY</button>` +
@@ -1274,6 +1281,11 @@ root.addEventListener('click', (event) => {
 
   if (act === 'exit' && pub && pub.phase === 'over') {
     send({ t: 'exit' });
+    return;
+  }
+
+  if (act === 'review' && pub && pub.phase === 'over' && you && you.isMaster) {
+    send({ t: 'review', on: !pub.review });
     return;
   }
 

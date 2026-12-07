@@ -370,7 +370,17 @@ body {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Sits above the panel buttons while the master has sent the TV back to the
+   finished board, so the table knows the result card is still one tap away. */
+.review-note {
+  flex: 1 1 100%;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--gold);
 }
 
 button {

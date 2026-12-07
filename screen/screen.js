@@ -167,6 +167,20 @@ let seriesRecorded = false;
 let confetti = [];
 let confettiFrameId = 0;
 let victoryShown = false;
+// The result is held for a beat before it takes the screen: the winning marble
+// finishes its move, the panel writes its last line, and the centre plate
+// flashes the win like a capture. `winPending` holds that beat.
+let winPending = null;
+let winTimer = 0;
+const WIN_FLASHES = 3;
+const WIN_FLASH_MS = 260;
+// The master's phone can lift the celebration and put the finished board back on
+// the TV, so the table can see exactly how the last marble came home. The match
+// stays over either way: play and the rematch vote are untouched.
+let reviewBoard = false;
+// Nothing the table can see is still moving after this instant. A win screen
+// waits for it instead of cutting the last move off mid-hop.
+let animUntil = 0;
 
 // ------------------------------------------------------------------ credits
 
@@ -1490,6 +1504,13 @@ function startMatch(live, count) {
   game = createGame(count, seats.map((s) => s.name));
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
+  animUntil = 0;
+  winPending = null;
+  reviewBoard = false;
+  if (winTimer) {
+    clearTimeout(winTimer);
+    winTimer = 0;
+  }
   resetVisual();
   launchOpeningMarbles();
   overlay.hidden = true;
@@ -1533,6 +1554,13 @@ function resetToLobby() {
   }
   rematchVotes = new Set();
   clockEl.hidden = true;
+  animUntil = 0;
+  winPending = null;
+  reviewBoard = false;
+  if (winTimer) {
+    clearTimeout(winTimer);
+    winTimer = 0;
+  }
   hideVictory(true);
   // The board is back to the lobby, so the game-over card must not linger.
   overlay.hidden = true;
@@ -1704,12 +1732,108 @@ function updateVictoryVotes() {
   } voted for a rematch \u00b7 every player starts the next match`;
 }
 
-function showVictory() {
+// The result is due: wait out the last move, then flash the centre plate three
+// times before the celebration takes the table. A phone that drops in during the
+// beat still gets the win screen once it lands.
+function requestVictory() {
   if (!game || game.phase !== 'over') return;
+  if (reviewBoard) return;
   if (victoryShown) {
     updateVictoryVotes();
     return;
   }
+  if (winPending) return;
+  const now = performance.now();
+  const start = Math.max(animUntil, now) + 120;
+  const showAt = start + WIN_FLASHES * WIN_FLASH_MS + 180;
+  winPending = { start, showAt, flashes: 0 };
+  // A hidden tab or a background frame can stop the frame loop, and the result
+  // must still arrive, so the same beat is also held on a timer. The frame path
+  // clears it as soon as it gets there first.
+  if (winTimer) clearTimeout(winTimer);
+  winTimer = setTimeout(() => {
+    winTimer = 0;
+    winPending = null;
+    showVictory();
+  }, Math.max(0, showAt - now) + 80);
+}
+
+// One flash is the capture blast itself, drawn on the centre plate instead of a
+// hole: the same hot halo, shockwave rings and spray of sparks, in the winning
+// team's colours.
+function flashPlate(colour, now) {
+  blasts.push({
+    at: now,
+    x: 500,
+    y: 500,
+    color: colour,
+    sparks: Array.from({ length: 26 }, () => ({
+      angle: Math.random() * TAU,
+      speed: 0.09 + Math.random() * 0.18,
+      life: 420 + Math.random() * 480,
+      size: 2 + Math.random() * 3.4,
+    })),
+  });
+}
+
+// Called every frame while the win is being held: fire any flash that is due,
+// then hand the screen to the celebration.
+function stepWinSequence(now) {
+  if (!winPending || !game) return;
+  const colours = game.winnerTeam === null ? ['#ffd257'] : teamColors(game.winnerTeam, game.count);
+  while (
+    winPending.flashes < WIN_FLASHES &&
+    now >= winPending.start + winPending.flashes * WIN_FLASH_MS
+  ) {
+    flashPlate(colours[winPending.flashes % colours.length], now);
+    winPending.flashes += 1;
+  }
+  if (now >= winPending.showAt) {
+    winPending = null;
+    if (winTimer) {
+      clearTimeout(winTimer);
+      winTimer = 0;
+    }
+    showVictory();
+  }
+}
+
+// The master's phone owns the result card: it can put the finished board back on
+// the TV for a look, and bring the celebration back when the table is done.
+function setReview(on) {
+  if (!game || game.phase !== 'over') return;
+  const next = Boolean(on);
+  if (next === reviewBoard) return;
+  reviewBoard = next;
+  if (winPending && winTimer) {
+    clearTimeout(winTimer);
+    winTimer = 0;
+    winPending = null;
+  }
+  if (reviewBoard) {
+    hideVictory(false);
+  } else {
+    victoryShown = false;
+    showVictory();
+  }
+  updatePanel();
+  sendAll();
+}
+
+function showVictory() {
+  if (!game || game.phase !== 'over') return;
+  if (reviewBoard) return;
+  if (winTimer) {
+    clearTimeout(winTimer);
+    winTimer = 0;
+  }
+  if (victoryShown) {
+    updateVictoryVotes();
+    return;
+  }
+  // The flash beat is done; nothing may ghost through the board behind the
+  // celebration or reappear when the master sends the table back to it.
+  blasts = [];
   const team = game.winnerTeam;
   const count = game.count;
   const winners = winningSeats();
@@ -1752,6 +1876,7 @@ function showVictory() {
   victoryEl.classList.remove('fading');
   startConfetti(colours);
 }
+
 
 function hideVictory(fade) {
   victoryShown = false;
@@ -1885,11 +2010,11 @@ function sendStateTo(deviceId) {
   const you = personalView(game, rec.seat);
   you.isMaster = rec.seat === masterSeat();
   you.audio = audioPayload();
-  airconsole.message(deviceId, {
-    t: 'state',
-    pub: publicView(game, { turnLeftMs: turnLeftFor(clockNow) }),
-    you,
-  });
+  // A phone needs to know which screen the table is on to offer the right
+  // button: the result card, or the finished board the master sent it back to.
+  const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
+  pub.review = reviewBoard;
+  airconsole.message(deviceId, { t: 'state', pub, you });
 }
 
 // The lobby is its own little state, so a phone never has to pretend a match
@@ -1924,6 +2049,7 @@ function sendAll() {
   recordSeries();
   if (game && airconsole) {
     const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
+    pub.review = reviewBoard;
     const over = game.phase === 'over';
     const phones = over ? rematchPhones() : [];
     for (const rec of seats.filter(Boolean)) {
@@ -1951,7 +2077,7 @@ function sendAll() {
   updatePanel();
   if (game && game.phase === 'over') {
     signalRound(0);
-    showVictory();
+    requestVictory();
   } else if (victoryShown) hideVictory(false);
 }
 
@@ -2067,6 +2193,8 @@ function handleMessage(deviceId, data) {
     // The match is done, but the phones still decide what happens next.
     if (data.t === 'rematch') voteRematch(rec);
     else if (data.t === 'exit') leaveTable();
+    // Only the master's phone moves the TV between the result and the board.
+    else if (data.t === 'review' && rec.seat === masterSeat()) setReview(data.on !== false);
     return;
   }
 
@@ -2218,6 +2346,9 @@ function animateEvents(events) {
   }
   if (events.some((ev) => ev.type === 'capture')) SFX.capture();
   if (events.some((ev) => ev.type === 'swap')) SFX.swap();
+  // Remember when this batch lands. The win screen reads it so the last marble
+  // is seen arriving rather than being covered by the celebration.
+  for (const tw of tweens) animUntil = Math.max(animUntil, tw.start + tw.dur);
 }
 
 // Each kill is felt on two phones: a celebratory double pulse for the marble
@@ -3097,10 +3228,13 @@ function drawLobby(now) {
 function frame(now) {
   clockNow = now;
   updateMusic();
-  // The board freezes behind the victory screen and while the table is paused;
-  // only the winning move's animation is still allowed to settle.
+  // While the result is held back the board keeps running, so the winning
+  // marble is seen landing and the plate flashes play. The celebration freezes
+  // the board behind it, and so does a paused table.
+  if (game && game.phase === 'over' && !reviewBoard) stepWinSequence(now);
   const paused = Boolean(game && game.paused);
-  const at = game && (game.phase === 'over' || paused) ? 0 : now;
+  const frozen = paused || Boolean(game && game.phase === 'over' && victoryShown);
+  const at = frozen ? 0 : now;
   watchTurn(now);
   if (!paused) applyTweens(now);
 
@@ -3225,7 +3359,12 @@ function updatePanel() {
       .map((entry) => `<div>${escapeHtml(entry.text)}</div>`)
       .join('');
 
-  panelActions.innerHTML = game.phase === 'over' ? '<button class="gold" id="again">Back to lobby</button>' : '';
+  panelActions.innerHTML =
+    game.phase === 'over'
+      ? (reviewBoard
+          ? '<div class="review-note">Board review &middot; the master brings the result back</div>'
+          : '') + '<button class="gold" id="again">Back to lobby</button>'
+      : '';
   const again = document.getElementById('again');
   if (again) again.onclick = leaveTable;
 }

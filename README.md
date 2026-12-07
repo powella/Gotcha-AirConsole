@@ -24,7 +24,10 @@ a four-player table.
   partner for the rest of the match. Your team wins when every seat on it is home — eight
   marbles at a four-player table, twelve at six.
 - **A series, not a one-off.** The victory screen takes a rematch vote from every player,
-  and the first team to win three matches takes the series.
+  and the first team to win three matches takes the series. The result never lands on a
+  half-finished move: the last marble is watched home and the centre plate flashes the win
+  three times before the card appears, and the master can send the TV back to the finished
+  board for a look.
 
 The turn clock keeps the table moving, and it is on the phone as well as the TV: every
 phone shows how long the acting player has left, and the countdown turns amber and buzzes

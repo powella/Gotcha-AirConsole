@@ -1007,7 +1007,15 @@
 
         const team = over.data.pub.winnerTeam;
         const winners = over.data.pub.players.filter((p) => p.team === team);
-        const shown = await waitFor(() => (victory() && !victory().hidden ? victory() : null), 2000);
+        // The result is held for a beat: the last marble is watched home and the
+        // plate flashes the win before the celebration covers the board.
+        const held = victory().hidden;
+        const shown = await waitFor(() => (victory() && !victory().hidden ? victory() : null), 4000);
+        log(
+          'the win waits for the last move and a beat of flashes',
+          held && Boolean(shown),
+          held ? 'the board was still showing when the last marble came home' : 'the result card was up immediately'
+        );
         const cards = [...w.document.querySelectorAll('#victory-winners .winner-card')];
         const title = w.document.getElementById('victory-title').textContent.trim();
         const withPicture = winners.filter((p) => p.seat < 2).length;
@@ -1081,6 +1089,33 @@
                 compact[i].indexOf(`${p.captures || 0}GOTCHAS`) >= 0
             ),
           compact.join(' | ')
+        );
+
+        // The master's phone owns the result card: it can put the finished board
+        // back on the TV, and a phone that is not the master cannot.
+        w.__fire.message(32, { t: 'review', on: true });
+        await sleep(300);
+        log(
+          'only the master phone moves the TV off the result card',
+          !victory().hidden,
+          victory().hidden ? 'a non-master cleared the result' : 'the result stayed up'
+        );
+        w.__fire.message(31, { t: 'review', on: true });
+        const reviewing = await waitFor(() => (victory().hidden ? true : null), 2000);
+        const reviewState = lastState(w);
+        log(
+          'the master can send the TV back to the final board',
+          Boolean(reviewing) && Boolean(reviewState) && reviewState.data.pub.review === true,
+          reviewing
+            ? 'board review on, review flag ' + (reviewState ? reviewState.data.pub.review : '?')
+            : 'the result stayed up'
+        );
+        w.__fire.message(31, { t: 'review', on: false });
+        const restored = await waitFor(() => (!victory().hidden ? victory() : null), 3000);
+        log(
+          'the result card comes back when the master is done reviewing',
+          Boolean(restored) && Boolean(lastState(w)) && lastState(w).data.pub.review === false,
+          restored ? 'result card back' : 'the board stayed up'
         );
 
         // One phone voting is not enough: every phone still in the match has to
@@ -1505,6 +1540,56 @@
           'the rematch button sends the vote to the screen',
           Boolean(vote),
           vote ? JSON.stringify(vote.data) : 'nothing sent'
+        );
+
+        // The master's phone carries the extra control that moves the TV between
+        // the result card and the finished board; a plain player's does not.
+        const nonMasterReview = w.document.querySelector('[data-act="review"]');
+        w.__fire.clear();
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers, review: false },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isMaster: true,
+            rematch: { votes: 0, total: 4, voted: false },
+          },
+        });
+        const reviewBtn = await waitFor(() => w.document.querySelector('[data-act="review"]'), 1500);
+        w.__fire.clear();
+        if (reviewBtn) reviewBtn.click();
+        const reviewSent = await waitFor(() => sentOf('review').slice(-1)[0], 1000);
+        log(
+          'only the master phone offers the board review',
+          !nonMasterReview &&
+            Boolean(reviewBtn) &&
+            /REVIEW THE FINAL BOARD/.test(reviewBtn.textContent) &&
+            Boolean(reviewSent) &&
+            reviewSent.data.on === true,
+          (reviewBtn ? reviewBtn.textContent.trim() : 'no review button') +
+            ' — ' +
+            JSON.stringify(reviewSent ? reviewSent.data : null)
+        );
+
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers, review: true },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isMaster: true,
+            rematch: { votes: 0, total: 4, voted: false },
+          },
+        });
+        const backBtn = await waitFor(() => {
+          const b = w.document.querySelector('[data-act="review"]');
+          return b && /SHOW THE RESULT/.test(b.textContent) ? b : null;
+        }, 1500);
+        log(
+          'the master phone offers the result back while the board is reviewed',
+          Boolean(backBtn),
+          backBtn ? backBtn.textContent.trim() : 'no review button'
         );
 
         // The lobby's colour picker: a four-player board offers four colours,
