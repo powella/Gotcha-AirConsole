@@ -206,8 +206,9 @@ if (JSON.stringify(held.players.map((p) => p.marbles.map((m) => m.zone))) !== be
 }
 console.log('phases        : deal, pause and the 7 target rule passed');
 
-// Home is the four-hole row: parking the last free marble wins the row, and a
-// marble may run past parked ones to reach the free hole.
+// Home is the four-hole row: a marble enters by counting exactly to a free
+// hole, and a parked marble is a wall — nothing hops over one, even in your own
+// row. The last hole is counted into, never leapt into.
 const homing = createGame(4, ['A', 'B', 'C', 'D']);
 finishDealing(homing);
 const T = homing.trackLength;
@@ -219,27 +220,30 @@ for (const player of homing.players) {
 }
 const me = homing.players[0];
 me.marbles[0].zone = 'home';
-me.marbles[0].p = T;
+me.marbles[0].p = T + 1;
 me.marbles[1].zone = 'home';
-me.marbles[1].p = T + 1;
+me.marbles[1].p = T + 2;
 me.marbles[2].zone = 'done';
 me.marbles[2].p = T + 3;
 me.marbles[3].zone = 'track';
 me.marbles[3].p = T - 1;
 homing.turnSeat = 0;
-homing.hands[0] = [{ id: 'X3', rank: '3', suit: 'S' }];
-// Only the second hole is free: two steps land on a parked marble, four on the
-// deepest one, and three run past both into the gap.
+homing.hands[0] = [{ id: 'XA', rank: 'A', suit: 'S' }];
+// Only the first hole is free and it is exactly one step away. Every longer
+// count would land on a parked marble.
 if (planForward(homing, 0, me.marbles[3], 2)) {
   throw new Error('a marble was allowed to land on an occupied home hole');
 }
 if (planForward(homing, 0, me.marbles[3], 4)) {
   throw new Error('a marble was allowed to land on the deepest home hole twice');
 }
-if (!planForward(homing, 0, me.marbles[3], 3)) {
-  throw new Error('a marble could not run past parked marbles into the last free hole');
+if (planForward(homing, 0, me.marbles[3], 5)) {
+  throw new Error('a marble was allowed to overshoot the deepest home hole');
 }
-const homeWin = playOption(homing, 0, 0, `step:${me.marbles[3].id}:3`);
+if (!planForward(homing, 0, me.marbles[3], 1)) {
+  throw new Error('a marble could not count into the last free home hole');
+}
+const homeWin = playOption(homing, 0, 0, `step:${me.marbles[3].id}:1`);
 if (!homeWin.ok) throw new Error('the winning home move was rejected: ' + homeWin.error);
 if (!me.finished) throw new Error('all four home holes filled but the player is not finished');
 if (!me.marbles.every((m) => m.zone === 'home' || m.zone === 'done')) {
@@ -248,5 +252,34 @@ if (!me.marbles.every((m) => m.zone === 'home' || m.zone === 'done')) {
 if (me.marbles.filter((m) => m.p === T + 3).length !== 1) {
   throw new Error('the last home hole is shared by two marbles');
 }
-console.log('home row      : four holes filled is a win, passing parked marbles allowed');
+
+// A gap in a packed row is closed by stepping a parked marble one hole inward,
+// never by leaping over it, so the wall never locks a row shut.
+const slide = createGame(4, ['A', 'B', 'C', 'D']);
+finishDealing(slide);
+const S = slide.trackLength;
+for (const player of slide.players) {
+  for (const marble of player.marbles) {
+    marble.zone = 'base';
+    marble.p = -1;
+  }
+}
+const row = slide.players[0];
+row.marbles[0].zone = 'home';
+row.marbles[0].p = S;
+row.marbles[1].zone = 'home';
+row.marbles[1].p = S + 2;
+row.marbles[2].zone = 'done';
+row.marbles[2].p = S + 3;
+if (!planForward(slide, 0, row.marbles[0], 1)) {
+  throw new Error('a parked marble could not step into the next free home hole');
+}
+row.marbles[1].p = S + 1;
+if (planForward(slide, 0, row.marbles[0], 1)) {
+  throw new Error('a parked marble was allowed to land on a parked one');
+}
+if (planForward(slide, 0, row.marbles[0], 2)) {
+  throw new Error('a parked marble was allowed to hop over a parked one into the free hole beyond');
+}
+console.log('home row      : exact landing, no hopping a parked marble, gaps still close');
 console.log('OK engine simulation passed');

@@ -773,7 +773,8 @@ function helpHtml() {
     `so move it on before a Get-Out can use the spot.</li>` +
     `<li>A full lap leads into your private four-hole home row. Park one marble in every hole and ` +
     `you are Home &mdash; one marble per hole.</li>` +
-    `<li>Counts must be exact to reach a home hole, and a parked marble stays home for good.</li>` +
+    `<li>Counts must be exact to reach a home hole: no landing on a parked marble and no hopping ` +
+    `over one, even in your own row. A parked marble stays home for good.</li>` +
     `</ul>` +
     `<h3>Toss &amp; mercy</h3>` +
     `<ul>` +

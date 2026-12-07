@@ -18,7 +18,8 @@ a four-player table.
 - **Gotcha** knocks a rival's marble back to base when you land exactly on it — the game's
   namesake, and the only way to undo someone's lead. Passing over it does nothing.
 - **Home.** A full lap leads into your own four-hole home row: one marble per hole, exact
-  counts, and a parked marble stays home for good.
+  counts, and a parked marble stays home for good. A parked marble is a wall — a marble
+  never lands on one or hops over one, so the last hole has to be counted into, never leapt.
 - **Win a seat, then the team.** Bring all four of your marbles home and you back your
   partner for the rest of the match. Your team wins when every seat on it is home — eight
   marbles at a four-player table, twelve at six.

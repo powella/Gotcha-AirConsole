@@ -66,9 +66,11 @@ export function planForward(g, ownerSeat, marble, steps, opts = {}) {
     if (q > goal) return null; // cannot overshoot the home gate, exact counts only
 
     if (q >= T) {
-      // Parked marbles are not a wall: a marble may run past them to reach a
-      // free hole further in, but it may not land on one.
-      if (k === steps && homeOwned.has(q)) return null;
+      // Your own home row is a wall: a marble may not land on a parked marble
+      // and may not hop over one either, even to reach a free hole further in.
+      // Every place in the row is counted into exactly; a gap is closed by
+      // stepping the parked marble one hole inward, not by leaping past it.
+      if (homeOwned.has(q)) return null;
       path.push({ zone: 'home', p: q });
       if (k === steps && q === goal) path.push({ zone: 'done', p: q });
     } else {
