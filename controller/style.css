@@ -15,6 +15,11 @@
   --muted: #8a9bb2;
   --gold: #ffd257;
   --danger: #ff5d5d;
+  /* AirConsole floats its own control over the top of every controller: a
+     centred logo button, about this tall, and a game is not allowed to hide
+     it. Every screen starts below that band, so the nameplate, the hand badge
+     and the clock are never behind the platform's logo. */
+  --ac-top: 56px;
   --display: 'Orbitron', 'Trebuchet MS', sans-serif;
 }
 
@@ -57,7 +62,7 @@ body::before {
   /* Grows with its content instead of being squeezed into the given window. */
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 12px 10px 10px;
+  padding: calc(12px + var(--ac-top)) 10px 10px;
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
@@ -76,7 +81,8 @@ body::before {
   /* Stays at the top of the page while the rest scrolls, so the player's
      colour and name never leave the screen. Sits below the colour stripe. */
   position: sticky;
-  top: 5px;
+  /* Pinned under the colour stripe and under AirConsole's band above it. */
+  top: calc(5px + var(--ac-top));
   z-index: 6;
   flex: 0 0 auto;
   display: flex;
@@ -1207,7 +1213,7 @@ body::before {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 10px;
+  padding: calc(10px + var(--ac-top)) 10px 10px;
   background: rgba(4, 7, 11, 0.88);
   backdrop-filter: blur(2px);
 }
@@ -1221,7 +1227,7 @@ body::before {
   flex-direction: column;
   width: 100%;
   max-width: 520px;
-  max-height: 92vh;
+  max-height: calc(92vh - var(--ac-top));
   border: 1px solid var(--line);
   border-radius: 16px;
   background: linear-gradient(180deg, #111a26, #0a0f16);
@@ -1570,7 +1576,7 @@ body::before {
 @media (max-height: 740px), (max-width: 380px) {
   #root {
     gap: 6px;
-    padding: 9px 8px 8px;
+    padding: calc(9px + var(--ac-top)) 8px 8px;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   }
   .topbar {

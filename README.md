@@ -64,6 +64,11 @@ The controller is a phone page and expects the AirConsole SDK on the page, so
 simulator” message. To exercise it locally, open `tools/harness/harness.html`: the
 harness stubs the bridge and drives a real controller against the real engine.
 
+The controller keeps the top of the screen clear for AirConsole's own bar. The platform
+floats a logo control over every controller and a game may not hide it, so each screen
+starts just below that band: the nameplate, the hand badge and the help and sound sheets
+all sit under it rather than behind it.
+
 The master's phone — the master being the first non-bot player at the table — carries the room's sound:
 music and effects levels, a switch that turns the music off, and the **music vibe**. Four beds are built
 from oscillators rather than files, so nothing is downloaded or licensed: **Calm** (soft and ambient),

@@ -1617,6 +1617,20 @@
         );
         w.scrollTo(0, 0);
 
+        // AirConsole floats its own bar over the top of every controller, so the
+        // page starts below a reserved band; nothing of ours may sit inside it.
+        const acBand =
+          parseFloat(w.getComputedStyle(w.document.documentElement).getPropertyValue('--ac-top')) || 0;
+        const clearBar = w.document.querySelector('.topbar');
+        const clearRect = clearBar ? clearBar.getBoundingClientRect() : null;
+        log(
+          "the nameplate starts below AirConsole's own bar",
+          acBand > 0 && clearRect !== null && clearRect.top >= acBand - 0.5,
+          clearRect
+            ? 'bar top ' + Math.round(clearRect.top) + ' px, band ' + acBand + ' px'
+            : 'no top bar on the turn screen'
+        );
+
         // Pinned bar: on a short window the page has to scroll, and the player's
         // colour must not leave the top of the screen while it does.
         const phoneFrame = document.getElementById('phone');
@@ -1632,7 +1646,7 @@
         log(
           'the colour bar stays on screen while the page scrolls',
           pinnedRect !== null &&
-            Math.abs(pinnedRect.top) <= 8 &&
+            Math.abs(pinnedRect.top - (5 + acBand)) <= 8 &&
             pinnedSwatchRect !== null &&
             pinnedSwatchRect.top >= 0 &&
             pinnedSwatchRect.bottom <= w.innerHeight,
@@ -1644,7 +1658,9 @@
               ' tall page, bar top ' +
               Math.round(pinnedRect.top) +
               ' of ' +
-              Math.round(w.innerHeight)
+              Math.round(w.innerHeight) +
+              ', band ' +
+              acBand
             : 'no top bar on the turn screen'
         );
         w.scrollTo(0, 0);
