@@ -69,6 +69,11 @@ floats a logo control over every controller and a game may not hide it, so each 
 starts just below that band: the nameplate, the hand badge and the help and sound sheets
 all sit under it rather than behind it.
 
+When there is more under the fold — a Jack's swap lists your marble, then the rivals',
+with Confirm beneath both — three chevrons appear at the bottom edge; a tap takes the
+player down to the next step, and they fade out at the bottom. Picking a card, a move or
+a swap target keeps the page where it was instead of throwing it back to the top.
+
 The master's phone — the master being the first non-bot player at the table — carries the room's sound:
 music and effects levels, a switch that turns the music off, and the **music vibe**. Four beds are built
 from oscillators rather than files, so nothing is downloaded or licensed: **Calm** (soft and ambient),

@@ -1222,6 +1222,97 @@
         },
       };
 
+      // A Jack turn on a short phone: the swap runs your marble, then the
+      // rivals', and Confirm sits under both, which is where the scroll cue
+      // earns its keep.
+      const swapState = {
+        t: 'state',
+        pub: {
+          phase: 'playing',
+          count: 4,
+          turnSeat: 0,
+          dealer: 1,
+          handNumber: 2,
+          handSize: 5,
+          deckLeft: 22,
+          discarded: 3,
+          winnerTeam: null,
+          paused: false,
+          dealing: false,
+          turnLeftMs: 60000,
+          lastPlay: { seat: 2, text: 'Cy played 5\u2665' },
+          players: [
+            { seat: 0, name: 'Alice', team: 0, finished: false, handCount: 5 },
+            { seat: 1, name: 'Bob', team: 0, finished: false, handCount: 5 },
+            { seat: 2, name: 'Cy', team: 1, finished: false, handCount: 5 },
+            { seat: 3, name: 'Bot 4', team: 1, finished: false, handCount: 5 },
+          ],
+          marbles: [
+            [
+              { id: 's0m0', zone: 'track', p: 4 },
+              { id: 's0m1', zone: 'base' },
+              { id: 's0m2', zone: 'base' },
+              { id: 's0m3', zone: 'base' },
+            ],
+            [
+              { id: 's1m0', zone: 'track', p: 9 },
+              { id: 's1m1', zone: 'base' },
+              { id: 's1m2', zone: 'base' },
+              { id: 's1m3', zone: 'base' },
+            ],
+            [
+              { id: 's2m0', zone: 'track', p: 14 },
+              { id: 's2m1', zone: 'base' },
+              { id: 's2m2', zone: 'base' },
+              { id: 's2m3', zone: 'base' },
+            ],
+            [
+              { id: 's3m0', zone: 'base' },
+              { id: 's3m1', zone: 'base' },
+              { id: 's3m2', zone: 'base' },
+              { id: 's3m3', zone: 'base' },
+            ],
+          ],
+          log: ['Cy played 5\u2665.'],
+        },
+        you: {
+          seat: 0,
+          name: 'Alice',
+          team: 0,
+          finished: false,
+          isTurn: true,
+          controlSeat: 0,
+          controlName: null,
+          isMaster: false,
+          mercy: false,
+          hand: [
+            { id: 'JS', rank: 'J', suit: 'S' },
+            { id: '7H', rank: '7', suit: 'H' },
+            { id: 'KD', rank: 'K', suit: 'D' },
+            { id: '3C', rank: '3', suit: 'C' },
+            { id: '9S', rank: '9', suit: 'S' },
+          ],
+          cards: [
+            {
+              idx: 0,
+              card: { id: 'JS', rank: 'J', suit: 'S' },
+              options: [
+                { type: 'step', marble: 's0m0', label: 'Marble 1 forward 11', short: '11', key: 'step:s0m0:11', path: [] },
+                { type: 'swap', marble: 's0m0', target: 's2m0', targetSeat: 2, key: 'swap:s0m0:s2m0' },
+                { type: 'swap', marble: 's0m0', target: 's1m0', targetSeat: 1, key: 'swap:s0m0:s1m0' },
+              ],
+            },
+          ],
+          canToss: false,
+          assist: null,
+          needAssistChoice: false,
+          selection: null,
+          split: null,
+          handNumber: 2,
+          handSize: 5,
+        },
+      };
+
       async function phoneTests() {
         heading('Phone (controller.html)');
         const phone = document.getElementById('phone');
@@ -1664,6 +1755,96 @@
             : 'no top bar on the turn screen'
         );
         w.scrollTo(0, 0);
+        phoneFrame.style.height = savedPhoneHeight || '620px';
+        await new Promise((r) => setTimeout(r, 200));
+
+        // A Jack swap is two steps and a Confirm, and on a short phone that runs
+        // past the fold. The phone says so with a cue, the cue takes the player
+        // to Confirm, and picking a target keeps the page where it was.
+        phoneFrame.style.height = '480px';
+        w.scrollTo(0, 0);
+        w.__fire.message(0, swapState);
+        const jackCard = await waitFor(() => w.document.querySelector('.hand .card'), 1500);
+        if (jackCard) jackCard.click();
+        const swapMode = await waitFor(
+          () => w.document.querySelector('[data-act="jack-swap"]:not([disabled])'),
+          1500
+        );
+        if (swapMode) swapMode.click();
+        const myPick = await waitFor(
+          () => w.document.querySelector('[data-act="swap-mine"]:not([disabled])'),
+          1500
+        );
+        if (myPick) myPick.click();
+        await waitFor(() => w.document.querySelector('[data-act="swap-target"]'), 1500);
+        w.scrollTo(0, 0);
+        const cue = await waitFor(() => w.document.querySelector('.more-below.on'), 1200);
+        log(
+          'the phone says there is more below when a step is under the fold',
+          Boolean(cue),
+          cue
+            ? 'cue on, page ' +
+              Math.round(w.document.documentElement.scrollHeight) +
+              ' px in a ' +
+              Math.round(w.innerHeight) +
+              ' px window'
+            : 'no cue'
+        );
+
+        if (cue) cue.click();
+        const onConfirm = await waitFor(() => {
+          const confirm = w.document.querySelector('.primary');
+          if (!confirm) return null;
+          const box = confirm.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= w.innerHeight + 1 ? confirm : null;
+        }, 2500);
+        log(
+          'tapping the cue brings Confirm into view',
+          Boolean(onConfirm),
+          onConfirm
+            ? 'Confirm at ' +
+              Math.round(onConfirm.getBoundingClientRect().bottom) +
+              ' of ' +
+              Math.round(w.innerHeight)
+            : 'Confirm still off screen'
+        );
+
+        w.scrollTo(0, w.document.documentElement.scrollHeight);
+        await new Promise((r) => setTimeout(r, 150));
+        const beforePickY = Math.round(w.scrollY);
+        const targetPick = w.document.querySelector('[data-act="swap-target"]');
+        if (targetPick) targetPick.click();
+        await new Promise((r) => setTimeout(r, 300));
+        const afterPickY = Math.round(w.scrollY);
+        const swapReady = w.document.querySelector('.primary:not([disabled])');
+        log(
+          'choosing the swap target keeps the page where it was',
+          Boolean(targetPick) && Math.abs(afterPickY - beforePickY) <= 2,
+          'scroll ' +
+            beforePickY +
+            ' -> ' +
+            afterPickY +
+            ' of ' +
+            Math.round(w.document.documentElement.scrollHeight)
+        );
+
+        // At the bottom of the page there is nothing left to find, so the cue
+        // gets out of the way of the Confirm it was pointing at.
+        w.scrollTo(0, w.document.documentElement.scrollHeight);
+        await new Promise((r) => setTimeout(r, 220));
+        const cueAtBottom = Boolean(w.document.querySelector('.more-below.on'));
+        const confirmBottom = swapReady ? Math.round(swapReady.getBoundingClientRect().bottom) : -1;
+        log(
+          'a chosen swap arms Confirm, and the cue steps aside at the bottom',
+          Boolean(swapReady) && !cueAtBottom && confirmBottom <= Math.round(w.innerHeight),
+          (swapReady ? 'Confirm enabled' : 'Confirm disabled') +
+            ' at ' +
+            confirmBottom +
+            ' of ' +
+            Math.round(w.innerHeight) +
+            ', cue ' +
+            (cueAtBottom ? 'showing' : 'hidden')
+        );
         phoneFrame.style.height = savedPhoneHeight || '620px';
         await new Promise((r) => setTimeout(r, 200));
 

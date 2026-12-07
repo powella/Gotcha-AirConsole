@@ -760,6 +760,9 @@ function helpHtml() {
     `must be legal, and all seven must be used or the card cannot be played.</li>` +
     `<li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble. ` +
     `Base and home-row marbles are safe.</li>` +
+    `<li>A swap takes two steps: your marble, then theirs. When the next step or ` +
+    `<b>Confirm</b> is below the fold, three chevrons at the bottom edge say so &mdash; ` +
+    `tap them to go down.</li>` +
     `<li>A <b>4</b> only goes backwards, and home-row marbles are immune.</li>` +
     `<li>On the track you can never land on, or jump over, one of your own marbles.</li>` +
     `</ul>` +
@@ -814,6 +817,7 @@ function helpSheet() {
 
 function setHelp(open) {
   helpSheet().hidden = !open;
+  paintMoreCue();
 }
 
 // ---------------------------------------------------------------- sound sheet
@@ -1145,6 +1149,57 @@ function render() {
   renderTurn();
 }
 
+// ------------------------------------------------------- "more below" cue
+
+// A Jack swap lists your own marbles, then the rivals' marbles, and Confirm
+// sits under both: on a short phone that is more than one screen, and a player
+// who has never seen the layout does not know to scroll. This cue is three
+// chevrons pinned to the bottom edge. It shows only while there is something
+// below the fold, a tap takes the player down to the next step, and it is gone
+// the moment the bottom is reached, so it never sits over a button.
+let moreEl = null;
+
+function moreCue() {
+  if (moreEl) return moreEl;
+  moreEl = document.createElement('button');
+  moreEl.type = 'button';
+  moreEl.className = 'more-below';
+  moreEl.setAttribute('aria-label', 'More below. Scroll down to the next step.');
+  moreEl.innerHTML =
+    `<svg viewBox="0 0 24 28" width="22" height="26" aria-hidden="true" focusable="false">` +
+    `<path d="M3 3 L12 9.5 L21 3" /><path d="M3 11 L12 17.5 L21 11" /><path d="M3 19 L12 25.5 L21 19" />` +
+    `</svg>`;
+  moreEl.addEventListener('click', () => {
+    // The next step is the button that plays the card; if that is already on
+    // screen, step down a screenful instead.
+    const step = root.querySelector('[data-act="confirm"], .toss, [data-act="rematch"], [data-act="exit"]');
+    const box = step ? step.getBoundingClientRect() : null;
+    if (box && box.bottom > window.innerHeight) {
+      step.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    window.scrollBy({ top: Math.round(window.innerHeight * 0.8), behavior: 'smooth' });
+  });
+  document.body.appendChild(moreEl);
+  return moreEl;
+}
+
+function paintMoreCue() {
+  const el = moreCue();
+  const sheetOpen = Boolean(document.querySelector('.help:not([hidden])'));
+  const below = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+  el.classList.toggle('on', !sheetOpen && below > 28);
+}
+
+// A tap that only redraws the options under the hand keeps the page where it
+// was: a player already scrolled down to Confirm must not be thrown back to the
+// top of the page by the redraw.
+function renderHere() {
+  const y = window.scrollY;
+  render();
+  if (window.scrollY !== y) window.scrollTo(0, y);
+}
+
 // ------------------------------------------------------------------ input
 
 root.addEventListener('click', (event) => {
@@ -1230,11 +1285,11 @@ root.addEventListener('click', (event) => {
       alloc = [];
       jackMode = null;
       swapMine = null;
-      sendSelect();
-      sendAlloc();
-      sendFocus(null);
-      render();
-      return;
+              sendSelect();
+        sendAlloc();
+        sendFocus(null);
+        renderHere();
+        return;
     }
     sel = { cardIdx: idx, cardId: entry.card.id, key: null };
     alloc = [];
@@ -1247,7 +1302,7 @@ root.addEventListener('click', (event) => {
     }
     sendSelect();
     sendFocus(marbleOfSelection());
-    render();
+    renderHere();
     return;
   }
 
@@ -1255,7 +1310,7 @@ root.addEventListener('click', (event) => {
     sel.key = target.getAttribute('data-key');
     sendSelect();
     sendFocus(marbleOfSelection());
-    render();
+    renderHere();
     return;
   }
 
@@ -1285,7 +1340,7 @@ root.addEventListener('click', (event) => {
     sel.key = null;
     sendSelect();
     sendFocus(id);
-    render();
+    renderHere();
     return;
   }
 
@@ -1296,7 +1351,7 @@ root.addEventListener('click', (event) => {
     if (!option) return;
     sel.key = option.key;
     sendSelect();
-    render();
+    renderHere();
     return;
   }
 
@@ -1306,7 +1361,7 @@ root.addEventListener('click', (event) => {
     if (alloc.length >= 7) return;
     alloc = alloc.concat(id);
     sendAlloc();
-    render();
+    renderHere();
     return;
   }
 
@@ -1323,7 +1378,7 @@ root.addEventListener('click', (event) => {
     if (index >= 0) {
       alloc = alloc.slice(0, index).concat(alloc.slice(index + 1));
       sendAlloc();
-      render();
+      renderHere();
     }
     return;
   }
@@ -1361,8 +1416,14 @@ root.addEventListener('click', (event) => {
   }
 });
 
+// Every redraw can change how much of the page is under the fold, so the cue is
+// repainted with it; scrolling moves the fold, so it is repainted then too.
+new MutationObserver(paintMoreCue).observe(root, { childList: true, subtree: true });
+window.addEventListener('scroll', paintMoreCue, { passive: true });
+
 window.addEventListener('resize', () => {
   paintPreview();
+  paintMoreCue();
 });
 
 window.addEventListener('keydown', (event) => {

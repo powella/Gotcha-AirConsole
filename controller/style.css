@@ -1186,6 +1186,68 @@ body::before {
   transform: translateY(0);
 }
 
+/* "More below": three chevrons pinned to the bottom edge while the page has
+   something under the fold, so a two-step swap never hides its Confirm. They
+   fade out at the bottom, so the cue never covers a button that is reachable. */
+.more-below {
+  position: fixed;
+  left: 50%;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 42px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 87, 0.5);
+  background: rgba(12, 18, 27, 0.94);
+  color: var(--gold);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.more-below.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.more-below svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.more-below.on svg {
+  animation: more-nudge 1.5s ease-in-out infinite;
+}
+
+@keyframes more-nudge {
+  35% {
+    transform: translateY(3px);
+  }
+  70%,
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* The cue still appears for these players, it just stops bouncing. */
+@media (prefers-reduced-motion: reduce) {
+  .more-below.on svg {
+    animation: none;
+  }
+}
+
 /* ---------------------------------------------------------------- help sheet */
 
 /* The rulebook lives one tap from every screen and only covers the phone, so
