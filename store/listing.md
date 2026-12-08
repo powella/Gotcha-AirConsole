@@ -13,7 +13,7 @@ is ready to paste; the images are beside this file.
 | Author website | `https://andrewmaricel.com` | |
 | Game ID | `com.andrewmaricel.gotcha` | Only if the field is still empty; keep an existing one |
 | Cover art | `store/cover.jpg` | 1024 × 1024 square, 110 KB (min 512 × 512, under 1 MB) |
-| Screenshot | `store/screenshot.png` | 1920 × 1080, 993 KB (min 1280 × 720, under 5 MB) |
+| Screenshot | `store/screenshot.png` | 1920 × 1080, 976 KB (min 1280 × 720, under 5 MB) |
 
 ## How the images were made
 
@@ -22,7 +22,8 @@ is ready to paste; the images are beside this file.
   1024 × 1024 to re-shoot it. The PNG version is over the 1 MB limit, so the JPEG
   is the one to upload.
 - **Screenshot:** shot from the real TV screen at 1920 × 1080 in demo mode with
-  four seats (hand 3, marbles on the track, play log on the right). Demo seats
+  four seats, at the opening deal (each seat's launch marble on its start spot,
+  the other three in base, play log on the right). Demo seats
   carry table nicknames (Marble Mike, Card Shark, Jack Swap, Queen Rox) rather
   than `Bot 1`–`Bot 4`, so the still reads as a real table; the bot chips are
   hidden in demo mode for the same reason. The one generated `screen build …`

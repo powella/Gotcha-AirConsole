@@ -4,11 +4,12 @@ export const MARBLES = 4; // marbles per player
 // Four private home-row holes. A marble is home once it parks in one, and a
 // player is home once all four holes hold one marble each.
 export const HOME_HOLES = 4;
-// Every player owns an equal 18 hole stretch of the perimeter: 72 holes with
-// four players, 108 with six. Eighteen holes keeps the big cards (K, Q, J) from
-// lapping a player's section too quickly.
-export const TRACK_HOLES_PER_PLAYER = 18;
-export const TRACK_LENGTHS = { 4: 72, 6: 108 };
+// Every player owns an equal stretch of the perimeter: 16 holes with four
+// players (64 all the way round) and 18 with six (108). Sixteen is the stretch
+// the cards were built for: a marble that backs up 4 sits twelve holes in front
+// of the next seat's start, so that player's Q lands on it exactly, and no card
+// (K, Q, J) laps a section in one play.
+export const TRACK_LENGTHS = { 4: 64, 6: 108 };
 export const HAND_CYCLE_4P = [6, 6, 5]; // 4 player dealing cadence per dealer
 export const HAND_SIZE_6P = 6; // 6 player dealing cadence is always 6
 

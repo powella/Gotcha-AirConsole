@@ -2172,6 +2172,53 @@
 
       }
 
+      // The board against the cards. Sixteen holes between seats is what makes
+      // the 4 and the Q line up: a marble that backs up 4 sits twelve holes in
+      // front of the seat behind it, so that player's Q lands on it exactly.
+      async function boardTests() {
+        heading('Board (shared/config.js and shared/rules.js)');
+        const engine = await import(app('shared/engine.js'));
+        const rules = await import(app('shared/rules.js'));
+
+        const g = engine.createGame(4, ['Red', 'Blue', 'Green', 'Yellow']);
+        const starts = g.players.map((p) => p.startIndex);
+        const apart = rules.mod(starts[1] - starts[0], g.trackLength);
+
+        // Red goes first and backs its launch marble up 4 from its own start;
+        // Yellow, the seat behind, then throws a Q from its start.
+        const red = g.players[0].marbles[0];
+        const yellow = g.players[3].marbles[0];
+        const back = rules.planBackward(g, 0, red, 4);
+        for (const player of g.players) {
+          for (const marble of player.marbles) {
+            marble.zone = 'base';
+            marble.p = -1;
+          }
+        }
+        red.zone = 'track';
+        red.p = back ? back.path[back.path.length - 1].p : 0;
+        yellow.zone = 'track';
+        yellow.p = 0;
+
+        const queen = rules.planForward(g, 3, yellow, 12);
+        const takesRed = Boolean(queen) && queen.captures.some((c) => c.seat === 0 && c.id === red.id);
+        const cell = queen
+          ? rules.trackCell(g.players[3], queen.path[queen.path.length - 1].p, g.trackLength)
+          : null;
+        log(
+          'a Q takes a marble that backed up 4: sixteen holes between seats',
+          Boolean(back) && apart === 16 && takesRed,
+          apart +
+            ' holes between seats (' +
+            g.trackLength +
+            ' round), red backs to cell ' +
+            rules.trackCell(g.players[0], red.p, g.trackLength) +
+            ', the Q lands on ' +
+            cell +
+            (takesRed ? ' and takes it' : ' and misses')
+        );
+      }
+
       // Bots: three manners, and the one rule they all share. These run against
       // the real engine, so a friendly Gotcha would show up as a capture event.
       async function botTests() {
@@ -2187,9 +2234,10 @@
           manners.join(', ')
         );
 
-        // Cells are 0 for seat 0's start, 18/36/54 for the others, so a marble
-        // parked on cell 3 belongs to seat 2 (the partner) and cell 4 to seat 1
-        // (a rival). A 3 walks onto the partner, a 4 onto the rival.
+        // Table positions are named by track cell, never by steps from a start,
+        // so these fixtures do not care how long the track is. Cell 3 belongs to
+        // seat 2 (the partner) and cell 4 to seat 1 (a rival): a 3 walks onto the
+        // partner, a 4 onto the rival.
         function botTable(hand, parked) {
           const g = engine.createGame(4, ['P1', 'P2', 'P3', 'P4']);
           engine.finishDealing(g);
@@ -2200,10 +2248,10 @@
               m.p = -1;
             }
           }
-          for (const [seat, idx, p] of parked) {
+          for (const [seat, idx, cell] of parked) {
             const m = g.players[seat].marbles[idx];
             m.zone = 'track';
-            m.p = p;
+            m.p = rules.mod(cell - g.players[seat].startIndex, g.trackLength);
           }
           g.hands[0] = hand;
           return g;
@@ -2214,7 +2262,7 @@
             { id: '1S3', rank: '3', suit: 'S' },
             { id: '1S4', rank: '4', suit: 'S' },
           ],
-          [[0, 0, 0], [1, 0, 58], [2, 0, 39]]
+          [[0, 0, 0], [1, 0, 4], [2, 0, 3]]
         );
         const ontoPartner = rules.planForward(trap, 0, trap.players[0].marbles[0], 3);
         const ontoRival = rules.planForward(trap, 0, trap.players[0].marbles[0], 4);
@@ -2237,7 +2285,7 @@
             (ontoRival ? ontoRival.captures.map((c) => c.seat).join('/') : 'nothing')
         );
 
-        const cornered = botTable([{ id: '1S3', rank: '3', suit: 'S' }], [[0, 0, 0], [2, 0, 39]]);
+        const cornered = botTable([{ id: '1S3', rank: '3', suit: 'S' }], [[0, 0, 0], [2, 0, 3]]);
         const forced = bots.botChoice(cornered, 0, bots.BOT_STYLES[0]);
         log(
           'with no other move the bot still plays the card that hits its partner',
@@ -2259,7 +2307,7 @@
             { id: '1S5', rank: '5', suit: 'S' },
             { id: '1S2', rank: '2', suit: 'S' },
           ],
-          [[0, 0, 0], [1, 0, 59]]
+          [[0, 0, 0], [1, 0, 5]]
         );
         const huntCount = (style) => {
           const rng = seeded(20261202);
@@ -2373,6 +2421,11 @@
           await phoneTests();
         } catch (e) {
           log('phone tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await boardTests();
+        } catch (e) {
+          log('board tests ran', false, String(e && e.message ? e.message : e));
         }
         try {
           await botTests();
