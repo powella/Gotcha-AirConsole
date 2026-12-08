@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Last played probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      #phone {
+        display: block;
+        width: 360px;
+        height: 780px;
+        margin: 0 auto;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="phone" title="Gotcha controller"></iframe>
+    <script>
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const appRoot = new URL('../', location.href).href;
+      const waitFor = (fn, ms) =>
+        new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - start > ms) return reject(new Error('timeout'));
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      (async () => {
+        const html = await fetch(new URL('../controller.html', location.href)).then((r) => r.text());
+        const doc = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><base href="${appRoot}"><script src="${stubUrl}"><\/script>`
+        );
+        const frame = document.getElementById('phone');
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        // A waiting phone: someone else is thinking, and the table just saw a
+        // five. The last play should sit under the name, not in the log.
+        frame.contentWindow.__fire.message(21, {
+          t: 'state',
+          pub: {
+            phase: 'playing',
+            count: 4,
+            turnSeat: 1,
+            dealer: 1,
+            handNumber: 3,
+            handSize: 6,
+            deckLeft: 20,
+            discarded: 4,
+            paused: false,
+            dealing: false,
+            turnLeftMs: 64000,
+            lastPlay: { seat: 2, name: 'Dee', text: 'Dee played 5\u2665' },
+            players: [
+              { seat: 0, name: 'Bartholomew' },
+              { seat: 1, name: 'Cy' },
+              { seat: 2, name: 'Dee' },
+              { seat: 3, name: 'Eve' },
+            ],
+            marbles: [[], [], [], []],
+            log: [],
+          },
+          you: {
+            seat: 0,
+            name: 'Bartholomew',
+            team: 0,
+            color: 'Red',
+            finished: false,
+            isTurn: false,
+            controlSeat: 0,
+            controlName: null,
+            isMaster: false,
+            mercy: false,
+            hand: [
+              { rank: '7', suit: 'H' },
+              { rank: 'K', suit: 'S' },
+              { rank: 'J', suit: 'D' },
+              { rank: 'Q', suit: 'C' },
+              { rank: 'A', suit: 'H' },
+              { rank: '4', suit: 'S' },
+            ],
+            cards: [],
+            canToss: false,
+            assist: null,
+            needAssistChoice: false,
+            selection: null,
+            split: null,
+            handNumber: 3,
+            handSize: 6,
+            audio: { music: 100, sfx: 70, musicOn: true, track: 'calm' },
+            series: { wins: 1, losses: 0, games: 1, target: 3, complete: false },
+          },
+        });
+        await waitFor(() => frame.contentDocument.querySelector('.last-play'), 3000);
+        window.__ready = true;
+      })();
+    </script>
+  </body>
+</html>

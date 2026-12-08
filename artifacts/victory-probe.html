@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Victory layout probe</title>
+    <link rel="stylesheet" href="../screen/style.css" />
+  </head>
+  <body>
+    <div id="victory" hidden>
+      <canvas id="confetti"></canvas>
+      <div class="victory-card">
+        <div class="victory-kicker">Gotcha! The Card &amp; Marble Game</div>
+        <h1 id="victory-title">TEAM 1 WINS THE GAME!</h1>
+        <p id="victory-sub" class="victory-sub"></p>
+        <div id="victory-series" class="victory-series" hidden></div>
+        <div id="victory-winners" class="victory-winners"></div>
+        <div id="victory-stats" class="victory-stats"></div>
+        <div id="victory-actions" class="victory-actions"></div>
+        <div id="victory-votes" class="victory-votes"></div>
+      </div>
+    </div>
+    <script type="module">
+      import { teamName, teamColors, colorFor } from '../shared/config.js';
+
+      const q = new URLSearchParams(location.search);
+      const count = Number(q.get('count') || 6);
+      const team = Number(q.get('team') || 1);
+      const long = q.get('long') === '1';
+      const names = long
+        ? ['Alexandra', 'Bartholomew', 'Clementine', 'Demetrius', 'Evangeline', 'Fitzgerald']
+        : ['Ben', 'Dee', 'Marta', 'Kofi', 'Roo', 'Ines'];
+
+      const seats = [];
+      for (let seat = team; seat < count; seat += 2) seats.push(seat);
+
+      const victoryEl = document.getElementById('victory');
+      const colours = teamColors(team, count);
+      victoryEl.style.setProperty('--team', colours[0]);
+      victoryEl.style.setProperty('--team-gradient', `linear-gradient(100deg, ${colours.join(', ')})`);
+      document.getElementById('victory-title').innerHTML =
+        `${teamName(team, count).toUpperCase()} <span class="win-line">WIN THE GAME!</span>`;
+      document.getElementById('victory-sub').textContent =
+        `Every marble on the ${teamName(team, count)} team came home on hand 14.`;
+
+      const series = document.getElementById('victory-series');
+      series.hidden = false;
+      series.textContent = `Series 2\u20131 to ${teamName(team, count)}`;
+
+      document.getElementById('victory-winners').innerHTML = seats
+        .map(
+          (seat) =>
+            `<div class="winner-card" style="--ring:${colorFor(seat)}">` +
+            `<div class="winner-fallback">${names[seat].slice(0, 2).toUpperCase()}</div>` +
+            `<div class="winner-name">${names[seat]}</div>` +
+            `<div class="winner-tag">${seat === seats[0] ? 'Bot partner' : 'Winning partner'}</div>` +
+            `</div>`
+        )
+        .join('');
+
+      const order = [];
+      for (let seat = 0; seat < count; seat += 1) order.push(seat);
+      order.sort((a, b) => ((a % 2 === team ? 0 : 1) - (b % 2 === team ? 0 : 1)) || a - b);
+      document.getElementById('victory-stats').innerHTML = order
+        .map(
+          (seat) =>
+            `<div class="stat-row ${seat % 2 === team ? 'won' : ''}">` +
+            `<span class="chip" style="background:${colorFor(seat)}"></span>` +
+            `<span class="who">${names[seat]}</span>` +
+            `<span class="num">4<small>HOME</small></span>` +
+            `<span class="num">${seat * 2}<small>GOTCHAS</small></span>` +
+            `</div>`
+        )
+        .join('');
+
+      const actions = document.getElementById('victory-actions');
+      for (const label of ['BACK TO LOBBY', 'CREDITS']) {
+        const b = document.createElement('button');
+        b.className = label === 'BACK TO LOBBY' ? 'gold' : '';
+        b.textContent = label;
+        actions.appendChild(b);
+      }
+      document.getElementById('victory-votes').textContent =
+        `0 of ${count} phones voted for a rematch \u00b7 the master\u2019s vote starts it`;
+
+      victoryEl.hidden = false;
+
+      window.__probe = () => {
+        const card = document.querySelector('.victory-card');
+        const title = document.getElementById('victory-title');
+        const winners = document.querySelector('.victory-winners');
+        const stats = document.querySelector('.victory-stats');
+        const votes = document.getElementById('victory-votes');
+        const rect = (n) => {
+          const b = n.getBoundingClientRect();
+          return { top: Math.round(b.top), height: Math.round(b.height), width: Math.round(b.width) };
+        };
+        const cs = getComputedStyle(title);
+        const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+        return {
+          viewport: [innerWidth, innerHeight],
+          rootFont: getComputedStyle(document.documentElement).fontSize,
+          title: title.textContent,
+          titleFontSize: cs.fontSize,
+          titleLines: Math.round(title.getBoundingClientRect().height / line),
+          titleBox: rect(title),
+          winnersBox: rect(winners),
+          winnerRows: new Set([...winners.children].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+          winnerCardWidth: Math.round(winners.firstElementChild.getBoundingClientRect().width),
+          statsRows: new Set([...stats.children].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+          card: rect(card),
+          cardScrollHeight: card.scrollHeight,
+          cardClientHeight: card.clientHeight,
+          overflow: card.scrollHeight - card.clientHeight,
+          votesBottom: Math.round(votes.getBoundingClientRect().bottom),
+        };
+      };
+    </script>
+  </body>
+</html>

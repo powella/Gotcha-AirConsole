@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Phone lobby probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      #phone {
+        display: block;
+        width: 390px;
+        height: 844px;
+        margin: 0 auto;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="phone" title="Gotcha controller"></iframe>
+    <script>
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const appRoot = new URL('../', location.href).href;
+      const waitFor = (fn, ms) =>
+        new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - start > ms) return reject(new Error('timeout'));
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      (async () => {
+        const html = await fetch(new URL('../controller.html', location.href)).then((r) => r.text());
+        const doc = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><base href="${appRoot}"><script src="${stubUrl}"><\/script>`
+        );
+        const frame = document.getElementById('phone');
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        // Three phones on auto-detect: a four-player board with one seat (yellow)
+        // still open, which is what the screen actually sends in that state.
+        frame.contentWindow.__fire.message(21, {
+          t: 'lobby',
+          lobby: {
+            mode: 'auto',
+            boardSize: 4,
+            bots: 1,
+            humans: [
+              { seat: 0, name: 'Alice', ready: false, master: true },
+              { seat: 1, name: 'Bartholomew', ready: true, master: false },
+              { seat: 2, name: 'Cy', ready: false, master: false },
+            ],
+          },
+          you: {
+            seat: 0,
+            name: 'Alice',
+            isMaster: true,
+            ready: false,
+            series: { wins: 1, losses: 0, games: 1, target: 3, complete: false },
+          },
+        });
+        window.__ready = true;
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Music vibe sheet probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      #phone {
+        display: block;
+        width: 390px;
+        height: 844px;
+        margin: 0 auto;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="phone" title="Gotcha controller"></iframe>
+    <script>
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const appRoot = new URL('../', location.href).href;
+      const waitFor = (fn, ms) =>
+        new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - start > ms) return reject(new Error('timeout'));
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      (async () => {
+        const html = await fetch(new URL('../controller.html', location.href)).then((r) => r.text());
+        const doc = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><base href="${appRoot}"><script src="${stubUrl}"><\/script>`
+        );
+        const frame = document.getElementById('phone');
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        // A master's phone in a live match, opened on the sound sheet with the
+        // Caffeine vibe chosen, so the grid shows an active pill.
+        frame.contentWindow.__fire.message(21, {
+          t: 'state',
+          pub: {
+            phase: 'playing',
+            count: 4,
+            turnSeat: 0,
+            dealer: 1,
+            handNumber: 3,
+            handSize: 6,
+            deckLeft: 20,
+            discarded: 4,
+            paused: false,
+            dealing: false,
+            players: [
+              { seat: 0, name: 'Alice' },
+              { seat: 1, name: 'Bartholomew' },
+              { seat: 2, name: 'Cy' },
+              { seat: 3, name: 'Dee' },
+            ],
+            marbles: [[], [], [], []],
+            log: [],
+          },
+          you: {
+            seat: 0,
+            name: 'Alice',
+            isMaster: true,
+            isTurn: true,
+            hand: [],
+            finished: false,
+            audio: { music: 100, sfx: 70, musicOn: true, track: 'caffeine' },
+            series: { wins: 1, losses: 0, games: 1, target: 3, complete: false },
+          },
+        });
+        await waitFor(() => frame.contentDocument.querySelector('[data-act="sound"]'), 3000);
+        frame.contentDocument.querySelector('[data-act="sound"]').click();
+        await waitFor(() => frame.contentDocument.querySelector('.vibe-grid'), 3000);
+        window.__ready = true;
+      })();
+    </script>
+  </body>
+</html>

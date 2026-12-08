@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AirConsole top band probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      #phone {
+        display: block;
+        width: 360px;
+        height: 780px;
+        margin: 0 auto;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="phone" title="Gotcha controller"></iframe>
+    <script>
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const appRoot = new URL('../', location.href).href;
+      const waitFor = (fn, ms) =>
+        new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - start > ms) return reject(new Error('timeout'));
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      (async () => {
+        const html = await fetch(new URL('../controller.html', location.href)).then((r) => r.text());
+        const doc = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><base href="${appRoot}"><script src="${stubUrl}"><\/script>`
+        );
+        const frame = document.getElementById('phone');
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        frame.contentWindow.__fire.message(21, {
+          t: 'state',
+          pub: {
+            phase: 'playing',
+            count: 4,
+            turnSeat: 1,
+            dealer: 1,
+            handNumber: 1,
+            handSize: 6,
+            deckLeft: 20,
+            discarded: 4,
+            paused: false,
+            dealing: false,
+            turnLeftMs: 66000,
+            lastPlay: null,
+            players: [
+              { seat: 0, name: 'Drew' },
+              { seat: 1, name: 'Gma' },
+              { seat: 2, name: 'Cy' },
+              { seat: 3, name: 'Eve' },
+            ],
+            marbles: [[], [], [], []],
+            log: [],
+          },
+          you: {
+            seat: 0,
+            name: 'Drew',
+            team: 0,
+            color: 'Yellow',
+            finished: false,
+            isTurn: false,
+            controlSeat: 0,
+            controlName: null,
+            isMaster: false,
+            mercy: false,
+            hand: [
+              { rank: '6', suit: 'C' },
+              { rank: '2', suit: 'S' },
+              { rank: '10', suit: 'C' },
+              { rank: '5', suit: 'D' },
+            ],
+            cards: [],
+            canToss: false,
+            assist: null,
+            needAssistChoice: false,
+            selection: null,
+            split: null,
+            handNumber: 1,
+            handSize: 6,
+            audio: { music: 100, sfx: 70, musicOn: true, track: 'calm' },
+            series: { wins: 0, losses: 0, games: 1, target: 3, complete: false },
+          },
+        });
+        await waitFor(() => frame.contentDocument.querySelector('.topbar'), 3000);
+
+        // A mock of the platform's own control: a band across the top of the
+        // page with the logo hanging over it. Nothing of ours may be in here.
+        const d = frame.contentDocument;
+        const mock = d.createElement('div');
+        mock.style.cssText =
+          'position:fixed;left:0;right:0;top:0;height:56px;z-index:99;pointer-events:none;';
+        mock.innerHTML =
+          '<div style="position:absolute;inset:0;background:rgba(255,70,70,0.16);outline:1px dashed rgba(255,120,120,0.7)"></div>' +
+          '<div style="position:absolute;left:50%;top:-8px;transform:translateX(-50%);width:58px;height:58px;border-radius:50%;background:#0b0f14;border:2px solid #59c86b;box-shadow:0 8px 18px rgba(0,0,0,0.65)"></div>' +
+          '<div style="position:absolute;left:8px;bottom:4px;font:9px/1 monospace;color:#ff9a9a">AirConsole control \u00b7 56px</div>';
+        d.body.appendChild(mock);
+        window.__ready = true;
+      })();
+    </script>
+  </body>
+</html>

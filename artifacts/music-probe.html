@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>music probe</title>
+    <style>
+      html,
+      body { margin: 0; height: 100%; background: #08101a; }
+      iframe { border: 0; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <!-- Scratch probe (never committed): does a running TV screen build a music
+         voice per vibe, and does a vibe change crossfade to a new one? -->
+    <iframe id="frame"></iframe>
+    <script>
+      const frame = document.getElementById('frame');
+      window.__probe = { osc: 0, filterTargets: [], errors: [], steps: [] };
+      window.__result = null;
+
+      const patch = `<script>
+        (function () {
+          const probe = window.parent.__probe;
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          const proto = Ctor.prototype;
+          const makeOsc = proto.createOscillator;
+          proto.createOscillator = function () {
+            probe.osc += 1;
+            return makeOsc.apply(this, arguments);
+          };
+          const makeFilter = proto.createBiquadFilter;
+          proto.createBiquadFilter = function () {
+            const node = makeFilter.apply(this, arguments);
+            const set = node.frequency.setTargetAtTime.bind(node.frequency);
+            node.frequency.setTargetAtTime = function (v, t, c) {
+              probe.filterTargets.push(v);
+              return set(v, t, c);
+            };
+            return node;
+          };
+          window.addEventListener('error', function (e) { probe.errors.push(String(e.message)); });
+        })();
+      <\/script>`;
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = async (fn, ms) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          const v = fn();
+          if (v) return v;
+          await sleep(60);
+        }
+        return null;
+      };
+
+      async function run() {
+        const html = await fetch('/screen.html?t=' + Date.now()).then((r) => r.text());
+        const inject =
+          '<base href="' + location.origin + '/">' +
+          '<script src="/tools/harness/stub-airconsole.js"><\/script>' +
+          patch;
+        const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
+        frame.srcdoc = doc;
+        const w = await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        if (!w) { window.__result = { error: 'stub never installed' }; return; }
+        // `w` is the stub's __fire handle, not the window.
+        const fire = w;
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        await sleep(1200);
+        window.__probe.steps.push({ step: 'boot', targets: [...window.__probe.filterTargets], osc: window.__probe.osc });
+
+        fire.connect(11);
+        fire.connect(12);
+        fire.message(11, { t: 'ready', ready: true });
+        fire.message(12, { t: 'ready', ready: true });
+        await sleep(2600);
+        window.__probe.steps.push({ step: 'match', targets: [...window.__probe.filterTargets], osc: window.__probe.osc });
+
+        fire.message(11, { t: 'track', track: 'caffeine' });
+        await sleep(1800);
+        window.__probe.steps.push({ step: 'caffeine', targets: [...window.__probe.filterTargets], osc: window.__probe.osc });
+
+        fire.message(11, { t: 'track', track: 'cool' });
+        await sleep(1800);
+        window.__probe.steps.push({ step: 'cool', targets: [...window.__probe.filterTargets], osc: window.__probe.osc });
+
+        fire.message(11, { t: 'track', track: 'energetic' });
+        await sleep(1200);
+
+        // The choice belongs to the TV, so a reload of the screen has to come
+        // back on the same vibe instead of the default one.
+        const before = window.__probe.filterTargets.length;
+        frame.srcdoc = '';
+        await sleep(300);
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__ac, 8000);
+        await sleep(1600);
+        window.__probe.steps.push({
+          step: 'reload',
+          targets: window.__probe.filterTargets.slice(before),
+          osc: window.__probe.osc,
+        });
+
+        const stored = (() => { try { return localStorage.getItem('gotcha.musicVibe'); } catch { return 'unreadable'; } })();
+        window.__result = { steps: window.__probe.steps, errors: window.__probe.errors, stored };
+        try { localStorage.setItem('gotcha.musicVibe', 'calm'); } catch { /* ignore */ }
+      }
+
+      run().catch((err) => { window.__result = { error: String(err) }; });
+    </script>
+  </body>
+</html>

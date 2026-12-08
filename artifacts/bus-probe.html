@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>music bus probe</title>
+    <style>
+      html,
+      body { margin: 0; height: 100%; background: #08101a; }
+      iframe { border: 0; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <!-- Scratch probe (never committed): is the shared music bus actually open
+         at boot, or does the bed fade up inside a bus still sitting at 0.0001?
+         ?tree=dist runs the last published build, so the same probe can show the
+         bug that the fix removes. -->
+    <iframe id="frame"></iframe>
+    <script>
+      const frame = document.getElementById('frame');
+      const tree = new URLSearchParams(location.search).get('tree') === 'dist' ? '/dist/' : '/';
+      window.__probe = { gains: [], osc: 0, errors: [] };
+      window.__result = null;
+
+      const patch = `<script>
+        (function () {
+          const probe = window.parent.__probe;
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          const proto = Ctor.prototype;
+          const makeGain = proto.createGain;
+          proto.createGain = function () {
+            const node = makeGain.apply(this, arguments);
+            probe.gains.push(node);
+            return node;
+          };
+          const makeOsc = proto.createOscillator;
+          proto.createOscillator = function () {
+            probe.osc += 1;
+            return makeOsc.apply(this, arguments);
+          };
+          window.addEventListener('error', function (e) { probe.errors.push(String(e.message)); });
+        })();
+      <\\/script>`;
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = async (fn, ms) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          const v = fn();
+          if (v) return v;
+          await sleep(60);
+        }
+        return null;
+      };
+
+      async function run() {
+        const html = await fetch(tree + 'screen.html?t=' + Date.now()).then((r) => r.text());
+        const inject =
+          '<base href="' + location.origin + tree + '">' +
+          '<script src="/tools/harness/stub-airconsole.js"><\\/script>' +
+          patch;
+        const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
+        frame.srcdoc = doc;
+        const fire = await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        if (!fire) { window.__result = { error: 'stub never installed' }; return; }
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        fire.connect(11);
+        await sleep(5000);
+        const levels = window.__probe.gains.map((g) => Math.round(g.gain.value * 10000) / 10000);
+        window.__result = {
+          tree,
+          gainsMade: window.__probe.gains.length,
+          gains: levels,
+          open: levels.some((v) => v > 0.3 && v < 0.7),
+          osc: window.__probe.osc,
+          errors: window.__probe.errors,
+          booted: Boolean(frame.contentWindow.__ac),
+          canvases: frame.contentDocument.querySelectorAll('canvas').length,
+          text: (frame.contentDocument.body.innerText || '').replace(/\s+/g, ' ').slice(0, 110),
+          sdk: Boolean(frame.contentWindow.AudioContext),
+        };
+      }
+
+      run().catch((err) => { window.__result = { error: String(err) }; });
+    </script>
+  </body>
+</html>
