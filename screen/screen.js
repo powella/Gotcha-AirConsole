@@ -2532,23 +2532,32 @@ function renderStatic() {
   c.strokeStyle = 'rgba(120, 160, 215, 0.07)';
   c.stroke();
 
+  // Counting aids sit halfway between seats and on the start itself, so a
+  // player counts a whole section to the next seat: sixteen holes at a
+  // four-seat table (a tick every 8) and eighteen at six (every 9). A section
+  // is always an even number of holes, so both halves divide exactly — every
+  // fifth hole did not divide the track.
+  const section = board.track.length / board.count;
+  const tickStep = section / 2;
+
   for (let i = 0; i < board.track.length; i += 1) {
     const point = board.track[i];
-    const tick = i % 5 === 0;
-    const decade = i % 10 === 0;
+    const tick = i % tickStep === 0;
+    const stop = i % section === 0;
     if (tick) {
-      // Counting aid: a radial tick out of every fifth hole, longer every tenth.
+      // A short tick marks half a section; the long one sits on the start hole
+      // where the count reaches sixteen (or eighteen) again.
       const dx = point.x - 500;
       const dy = point.y - 500;
       const len = Math.hypot(dx, dy) || 1;
       const inner = holeR + 3;
-      const outer = holeR + (decade ? 17 : 11);
+      const outer = holeR + (stop ? 17 : 11);
       c.beginPath();
       c.moveTo(point.x + (dx / len) * inner, point.y + (dy / len) * inner);
       c.lineTo(point.x + (dx / len) * outer, point.y + (dy / len) * outer);
       c.lineCap = 'round';
-      c.lineWidth = decade ? 4.5 : 2.5;
-      c.strokeStyle = decade ? 'rgba(255, 210, 87, 0.8)' : 'rgba(255, 210, 87, 0.4)';
+      c.lineWidth = stop ? 4.5 : 2.5;
+      c.strokeStyle = stop ? 'rgba(255, 210, 87, 0.8)' : 'rgba(255, 210, 87, 0.4)';
       c.stroke();
     }
     c.beginPath();
@@ -2558,7 +2567,7 @@ function renderStatic() {
     c.lineWidth = tick ? 2.4 : 1.8;
     c.strokeStyle = tick ? 'rgba(164, 200, 250, 0.45)' : 'rgba(66, 86, 112, 0.7)';
     c.stroke();
-    if (decade) {
+    if (stop) {
       c.beginPath();
       c.arc(point.x, point.y, holeR * 0.32, 0, TAU);
       c.fillStyle = 'rgba(255, 210, 87, 0.4)';
