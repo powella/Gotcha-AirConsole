@@ -242,6 +242,15 @@ export function positionOf(board, seat, marbleIdx, zone, p) {
   return { x: point.x, y: point.y };
 }
 
+// Counting aids for the drawn track: a short mark at every half section and a
+// long one on each start, so a player can count a section to the next seat. Both
+// step from the section rather than from a fixed number of holes, because a step
+// that does not divide the lap drifts against the seats.
+export function countMarks(count, trackLength) {
+  const section = trackLength / count;
+  return { section, tickStep: section / 2 };
+}
+
 export function trackPointOf(board, cell) {
   const point = board.track[((cell % board.trackLength) + board.trackLength) % board.trackLength];
   return { x: point.x, y: point.y };

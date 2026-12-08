@@ -2217,6 +2217,81 @@
             cell +
             (takesRed ? ' and takes it' : ' and misses')
         );
+
+        // The six-seat table runs the same sixteen holes a seat, so the same shot
+        // has to work there: red on seat 0 backs up 4, and orange, the seat
+        // behind red, throws a Q from its start.
+        const six = engine.createGame(6, ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange']);
+        const sixApart = rules.mod(six.players[1].startIndex - six.players[0].startIndex, six.trackLength);
+        const sixRed = six.players[0].marbles[0];
+        const sixOrange = six.players[5].marbles[0];
+        const sixBack = rules.planBackward(six, 0, sixRed, 4);
+        for (const player of six.players) {
+          for (const marble of player.marbles) {
+            marble.zone = 'base';
+            marble.p = -1;
+          }
+        }
+        sixRed.zone = 'track';
+        sixRed.p = sixBack ? sixBack.path[sixBack.path.length - 1].p : 0;
+        sixOrange.zone = 'track';
+        sixOrange.p = 0;
+
+        const sixQueen = rules.planForward(six, 5, sixOrange, 12);
+        const sixTakes = Boolean(sixQueen) && sixQueen.captures.some((c) => c.seat === 0 && c.id === sixRed.id);
+        const sixCell = sixQueen
+          ? rules.trackCell(six.players[5], sixQueen.path[sixQueen.path.length - 1].p, six.trackLength)
+          : null;
+        log(
+          'a Q takes a marble that backed up 4 at six seats: sixteen holes between seats',
+          Boolean(sixBack) && sixApart === 16 && sixTakes,
+          sixApart +
+            ' holes between seats (' +
+            six.trackLength +
+            ' round), red backs to cell ' +
+            rules.trackCell(six.players[0], sixRed.p, six.trackLength) +
+            ', the Q lands on ' +
+            sixCell +
+            (sixTakes ? ' and takes it' : ' and misses')
+        );
+
+        // The counting marks drawn on the track have to divide the lap at both
+        // table sizes: a tick every half section, the long one on every start.
+        const boardModule = await import(app('shared/board.js'));
+        const laps = [
+          { label: 'four players', seats: 4, holes: 64 },
+          { label: 'six players', seats: 6, holes: 96 },
+        ].map(({ label, seats, holes }) => {
+          const layout = boardModule.buildBoard(seats, holes);
+          const { section, tickStep } = boardModule.countMarks(seats, holes);
+          const ticksPerLap = holes / tickStep;
+          const ok =
+            Number.isInteger(section) &&
+            Number.isInteger(tickStep) &&
+            holes % tickStep === 0 &&
+            ticksPerLap === seats * 2 &&
+            layout.startIndex.every((i) => i % tickStep === 0) &&
+            layout.startIndex.every((i) => i % section === 0);
+          return {
+            ok,
+            detail:
+              label +
+              ': a tick every ' +
+              tickStep +
+              ' holes, ' +
+              ticksPerLap +
+              ' round, the long one on all ' +
+              seats +
+              ' starts of a ' +
+              section +
+              '-hole section',
+          };
+        });
+        log(
+          'counting ticks divide the lap at four and six seats',
+          laps.every((lap) => lap.ok),
+          laps.map((lap) => lap.detail).join('; ')
+        );
       }
 
       // Bots: three manners, and the one rule they all share. These run against

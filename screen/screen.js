@@ -14,7 +14,7 @@ import {
   finishDealing,
   setPaused,
 } from '../shared/engine.js';
-import { buildBoard, positionOf } from '../shared/board.js';
+import { buildBoard, countMarks, positionOf } from '../shared/board.js';
 import { BOT_STYLES, botChoice, botStyleFor } from '../shared/bots.js';
 import {
   COLOR_NAMES,
@@ -2533,12 +2533,9 @@ function renderStatic() {
   c.stroke();
 
   // Counting aids sit halfway between seats and on the start itself, so a
-  // player counts a whole section to the next seat: sixteen holes at a
-  // four-seat table (a tick every 8) and eighteen at six (every 9). A section
-  // is always an even number of holes, so both halves divide exactly — every
-  // fifth hole did not divide the track.
-  const section = board.track.length / board.count;
-  const tickStep = section / 2;
+  // player counts a whole section to the next seat. The step comes from
+  // countMarks, the same helper the harness checks, so the two cannot drift.
+  const { section, tickStep } = countMarks(board.count, board.trackLength);
 
   for (let i = 0; i < board.track.length; i += 1) {
     const point = board.track[i];
@@ -2546,7 +2543,7 @@ function renderStatic() {
     const stop = i % section === 0;
     if (tick) {
       // A short tick marks half a section; the long one sits on the start hole
-      // where the count reaches sixteen (or eighteen) again.
+      // where the count reaches sixteen again.
       const dx = point.x - 500;
       const dy = point.y - 500;
       const len = Math.hypot(dx, dy) || 1;
