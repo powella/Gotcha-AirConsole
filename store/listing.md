@@ -13,7 +13,7 @@ is ready to paste; the images are beside this file.
 | Author website | `https://andrewmaricel.com` | |
 | Game ID | `com.andrewmaricel.gotcha` | Only if the field is still empty; keep an existing one |
 | Cover art | `store/cover.jpg` | 1024 × 1024 square, 110 KB (min 512 × 512, under 1 MB) |
-| Screenshot | `store/screenshot.png` | 1920 × 1080, 977 KB (min 1280 × 720, under 5 MB) |
+| Screenshot | `store/screenshot.png` | 1920 × 1080, 989 KB (min 1280 × 720, under 5 MB) |
 
 ## How the images were made
 

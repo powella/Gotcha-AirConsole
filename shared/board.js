@@ -16,8 +16,8 @@ const TAU = Math.PI * 2;
 // another. WAVE is trimmed to the same end so the outer bays stay off the border.
 const INSET = 54; // distance from the board edge to the un-waved ring
 const RADIUS = 80; // corner radius of the base rounded square
-const WAVE = 32; // how far the track wanders in and out of its pocket
-const WAVE_BIAS = 0.3; // pull the wander inward so it never crowds the frame
+const WAVE = 48; // how far the track wanders in and out of its pocket
+const WAVE_BIAS = 0.45; // pull the wander inward so it never crowds the frame
 const WAVES_PER_SECTION = 2; // two soft bays per player section
 // The home row starts well inside the perimeter so the safe lane reads as its
 // own channel, with a visible gap bridged by a dashed entry spur.

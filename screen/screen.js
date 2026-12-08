@@ -2537,24 +2537,38 @@ function renderStatic() {
   // countMarks, the same helper the harness checks, so the two cannot drift.
   const { section, tickStep } = countMarks(board.count, board.trackLength);
 
-  for (let i = 0; i < board.track.length; i += 1) {
+  const holes = board.track.length;
+
+  for (let i = 0; i < holes; i += 1) {
     const point = board.track[i];
     const tick = i % tickStep === 0;
     const stop = i % section === 0;
     if (tick) {
-      // A short tick marks half a section; the long one sits on the start hole
-      // where the count reaches sixteen again.
-      const dx = point.x - 500;
-      const dy = point.y - 500;
-      const len = Math.hypot(dx, dy) || 1;
-      const inner = holeR + 3;
-      const outer = holeR + (stop ? 17 : 11);
+      // Marks run across the track, never along it. The groove is four holes
+      // wide, so a mark that leaves the hole on the board's radial direction
+      // lies inside the groove wherever the track is bending, and disappears
+      // into it. These leave on the inward normal, starting clear of the groove
+      // where the board is open. A short mark counts half a section; the longer
+      // one sits on the start hole where the count reaches sixteen again.
+      const before = board.track[(i - 1 + holes) % holes];
+      const after = board.track[(i + 1) % holes];
+      let nx = -(after.y - before.y);
+      let ny = after.x - before.x;
+      const nlen = Math.hypot(nx, ny) || 1;
+      nx /= nlen;
+      ny /= nlen;
+      if (nx * (point.x - 500) + ny * (point.y - 500) > 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const inner = holeR + 7;
+      const outer = holeR + (stop ? 34 : 22);
       c.beginPath();
-      c.moveTo(point.x + (dx / len) * inner, point.y + (dy / len) * inner);
-      c.lineTo(point.x + (dx / len) * outer, point.y + (dy / len) * outer);
+      c.moveTo(point.x + nx * inner, point.y + ny * inner);
+      c.lineTo(point.x + nx * outer, point.y + ny * outer);
       c.lineCap = 'round';
-      c.lineWidth = stop ? 4.5 : 2.5;
-      c.strokeStyle = stop ? 'rgba(255, 210, 87, 0.8)' : 'rgba(255, 210, 87, 0.4)';
+      c.lineWidth = stop ? 4.5 : 3;
+      c.strokeStyle = stop ? 'rgba(255, 210, 87, 0.9)' : 'rgba(255, 210, 87, 0.6)';
       c.stroke();
     }
     c.beginPath();
