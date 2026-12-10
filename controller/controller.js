@@ -727,10 +727,11 @@ function helpHtml() {
     `and be the first team with every marble Home: eight at a four-player table, twelve at six.</p>` +
     `<h3>Before you start</h3>` +
     `<ul>` +
-    `<li>The first player in is the <b>master</b> and picks the board on their phone: ` +
-    `auto-detect, a fixed 4-player or a 6-player board. Empty seats are played by bots.</li>` +
-    `<li>Tap a colour to take that place. A colour is a seat, so your pick never moves anyone else's ` +
-    `marbles.</li>` +
+    `<li>The first player in is the <b>master</b> and picks the board on their phone: auto-detect ` +
+    `(a four-player table for 1 to 4 players, a six-player table for 5 or 6), a fixed four-player ` +
+    `table (1 to 4 players) or a fixed six-player table (1 to 6). Empty seats are played by bots.</li>` +
+    `<li>Tap a colour and you sit at that colour. A colour is a seat, so your pick never moves anyone ` +
+    `else's marbles.</li>` +
     `<li><b>Swap</b> hands your colour to the player who asked for it, then you pick again &mdash; or ` +
     `tap Ready with no colour and take the last seat left. Swap needs another player still not ready.</li>` +
     `<li>The last player to tap Ready takes the open seat and starts the match; anyone past the last ` +
@@ -739,6 +740,8 @@ function helpHtml() {
     `<h3>Every turn</h3>` +
     `<ul>` +
     `<li>Tap a card, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>` +
+    `<li>The deck is two standard packs with four jokers, 108 cards. A hand is six cards each; at a ` +
+    `four-player table every third hand drops to five.</li>` +
     `<li>75 seconds a turn, with the clock in your top bar: it turns amber and buzzes with ` +
     `10 seconds left, then the table plays the turn for you.</li>` +
     `<li>When every player has played or thrown in, a fresh hand is dealt.</li>` +
@@ -751,7 +754,7 @@ function helpHtml() {
     helpCard('Q', 'Move 12.') +
     helpCard('J', 'Move 11, or swap marbles.') +
     helpCard('7', 'Seven steps: all on one marble, or split between several.') +
-    helpCard('4', 'Move one of your track marbles back 4.') +
+    helpCard('4', 'Move one of your track marbles back 4 holes.') +
     helpCard('Numbers', '2, 3, 5, 6, 8, 9, 10 move that many holes forward.') +
     `</div>` +
     `<h3>Splits &amp; swaps</h3>` +
@@ -759,11 +762,14 @@ function helpHtml() {
     `<li>A <b>7</b> is seven steps total: all on one marble or shared between several. Every step ` +
     `must be legal, and all seven must be used or the card cannot be played.</li>` +
     `<li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble. ` +
-    `Base and home-row marbles are safe.</li>` +
-    `<li>A swap takes two steps: your marble, then theirs. When the next step or ` +
-    `<b>Confirm</b> is below the fold, three chevrons at the bottom edge say so &mdash; ` +
-    `tap them to go down.</li>` +
-    `<li>A <b>4</b> only goes backwards, and home-row marbles are immune.</li>` +
+    `It is two picks &mdash; yours first, then theirs &mdash; and then <b>Confirm</b>. Base and ` +
+    `home-row marbles are safe.</li>` +
+    `<li>When the second pick or <b>Confirm</b> is below the fold, three chevrons at the bottom edge ` +
+    `say so &mdash; tap them to go down.</li>` +
+    `<li>A <b>4</b> is the backward move: only a marble that is on the track can take it. Backing up ` +
+    `runs along the track, so it goes past your own home row and the marbles parked in it &mdash; they ` +
+    `are never in that line and never block it. It captures the same way a forward move does: land ` +
+    `exactly on a rival and that marble goes back to base.</li>` +
     `<li>On the track you can never land on, or jump over, one of your own marbles.</li>` +
     `</ul>` +
     `<h3>Gotchas &amp; the home row</h3>` +
@@ -780,8 +786,9 @@ function helpHtml() {
     `<ul>` +
     `<li>No card can move anything? <b>Throw in the whole hand</b> and sit out the rest of that hand.</li>` +
     `<li>Throw in a hand with all four marbles still in base and it counts as a stuck hand.</li>` +
-    `<li>Three stuck hands earn a <b>mercy Get-Out</b>: the next hand can use any card as a Get-Out, ` +
-    `unless it already holds an A, K or Joker.</li>` +
+    `<li>Three stuck hands earn that player a <b>mercy Get-Out</b>. The mercy belongs to that player ` +
+    `alone, never to the team, and it lasts one hand: in that hand any card works as a Get-Out, ` +
+    `unless the hand already holds an A, K or Joker.</li>` +
     `</ul>` +
     `<h3>Assists</h3>` +
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
@@ -1052,7 +1059,7 @@ function renderLobby() {
         ? 'Ready takes the last seat left when every other player is ready.'
         : you.ready
           ? 'Swap hands your colour to whoever asked for it, and you pick again.'
-          : 'Pick a free colour to stand in it, then Ready.'
+          : 'Pick a free colour to sit at, then Ready.'
     }</div>`;
 }
 

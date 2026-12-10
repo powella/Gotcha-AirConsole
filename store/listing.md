@@ -8,7 +8,7 @@ is ready to paste; the images are beside this file.
 | Game name | `Gotcha! The Card & Marble Game` | 28 / 40 characters |
 | Description | `One TV, 4–6 players: play cards to race your marbles around the board, and land on a rival to shout Gotcha! Bots fill empty seats.` | 130 / 180 characters |
 | Category | Card Games | |
-| Number of players | 4–6 | The table plays 4 or 6; bots cover empty seats, so 2 players can start a 4-player game |
+| Number of players | 4–6 | The table plays a 4- or 6-seat board; bots cover empty seats, so one player can start either board |
 | Author | Andrew Maricel | Confirm the credit name — this is only inferred from the site |
 | Author website | `https://andrewmaricel.com` | |
 | Game ID | `com.andrewmaricel.gotcha` | Only if the field is still empty; keep an existing one |

@@ -97,10 +97,11 @@
             <h2>Before you start</h2>
             <ul>
               <li>The first player in is the <b>master</b>. On their phone they pick the board:
-                <b>auto-detect</b> (a four-player table up to four players, six from five), or a fixed
-                <b>4</b> or <b>6</b>. Empty seats are played by bots.</li>
-              <li>Tap a colour to take that place. A colour is a seat, so your pick never moves
-                anyone else's marbles.</li>
+                <b>auto-detect</b> (a four-player table for 1 to 4 players, a six-player table for
+                5 or 6), a fixed <b>four-player table</b> (1 to 4 players) or a fixed
+                <b>six-player table</b> (1 to 6). Empty seats are played by bots.</li>
+              <li>Tap a colour and you sit at that colour. A colour is a seat, so your pick never
+                moves anyone else's marbles.</li>
               <li><b>Swap</b> hands your colour to the player who asked for it and sends you back to
                 choosing; tap <b>Ready</b> with no colour and you take the last seat left.</li>
               <li>Swap only works while another player is still not ready. The last player to tap Ready
@@ -112,6 +113,8 @@
             <h2>Every turn</h2>
             <ul>
               <li>Tap a card on your phone, pick a move, then <b>Confirm</b>. The turn passes clockwise.</li>
+              <li>The deck is two standard packs with four jokers, 108 cards. A hand is six cards each;
+                at a four-player table every third hand drops to five.</li>
               <li>A turn lasts 75 seconds and the clock is on the player's phone: it turns amber and
                 buzzes with 10 seconds left, and the table plays the turn for them if it runs out.</li>
               <li>A hand ends when every player has played or thrown in; then a fresh hand is dealt.</li>
@@ -127,7 +130,7 @@
               <div><dt>Q</dt><dd>Move 12.</dd></div>
               <div><dt>J</dt><dd>Move 11, or swap marbles (below).</dd></div>
               <div><dt>7</dt><dd>Seven steps: all on one marble, or split between several.</dd></div>
-              <div><dt>4</dt><dd>Move one of your track marbles back 4.</dd></div>
+              <div><dt>4</dt><dd>Move one of your track marbles back 4 holes.</dd></div>
               <div><dt>2 &middot; 3 &middot; 5 &middot; 6 &middot; 8 &middot; 9 &middot; 10</dt><dd>Move that many holes forward.</dd></div>
             </dl>
           </section>
@@ -139,8 +142,12 @@
                 them between several. Every step must be legal, and all seven must be used or the card
                 cannot be played.</li>
               <li>A <b>Jack swap</b> exchanges one of your on-track marbles with any rival on-track marble.
-                Base and home-row marbles cannot be swapped.</li>
-              <li>A <b>4</b> only ever goes backwards, and home-row marbles are immune to it.</li>
+                It is two picks &mdash; pick your marble first, then theirs, then <b>Confirm</b>. Base and
+                home-row marbles cannot be swapped.</li>
+              <li>A <b>4</b> is the backward move: only a marble that is on the track can take it.
+                Backing up runs along the track, so it goes past your own home row and the marbles
+                parked in it &mdash; they are never in that line and never block it. It captures the
+                same way a forward move does: land exactly on a rival and that marble goes back to base.</li>
               <li>On the track a moving marble can never land on, or jump over, one of your own.</li>
             </ul>
           </section>
@@ -165,8 +172,9 @@
               <li>If no card in your hand can move anything, <b>throw in the whole hand</b> and sit out the
                 rest of that hand.</li>
               <li>Throw in a hand while all four marbles are still in base and it counts as a stuck hand.
-                Three of those earn a <b>mercy Get-Out</b>: the next hand can use any card as a Get-Out,
-                unless it already holds an A, K or Joker.</li>
+                Three of those earn that player a <b>mercy Get-Out</b>. The mercy belongs to that player
+                alone, never to the team, and it lasts one hand: in that hand any card works as a
+                Get-Out, unless the hand already holds an A, K or Joker.</li>
               <li>When all four of your marbles are home, pick your partner to <b>back</b> for the rest of the
                 match. Your team is home once every seat on it has finished: two seats at a four-player
                 table, three at six.</li>
