@@ -37,6 +37,9 @@ let jackMode = null; // 'move' | 'swap' | null
 let swapMine = null;
 // Shown when the table is full and this phone is waiting for the next match.
 let notice = null;
+// This player's saved career numbers. The screen loads them and sends them with
+// the lobby, the game state and the full-table notice.
+let stats = null;
 let wasTurn = false;
 // The room's mix, mirrored from the screen. Only the master's phone edits it.
 // `track` is the music vibe the screen is crossfaded to.
@@ -137,6 +140,7 @@ async function connect() {
         master: Boolean(data.isMaster),
       };
       if (data.audio) audio = data.audio;
+      stats = data.stats || null;
       pub = null;
       lobby = null;
       you = null;
@@ -162,6 +166,7 @@ async function connect() {
       lobby = data.lobby;
       pub = null;
       you = data.you;
+      stats = data.you.stats || null;
       if (data.lobby.audio) audio = data.lobby.audio;
       notice = null;
       wasTurn = false;
@@ -183,6 +188,7 @@ async function connect() {
       notice = null;
       pub = data.pub;
       you = data.you;
+      stats = data.you.stats || null;
       // The deadline belongs to this state, so any later tick counts from now.
       turnLeftMs = typeof data.pub.turnLeftMs === 'number' ? data.pub.turnLeftMs : null;
       turnClockBase = performance.now();
@@ -947,7 +953,8 @@ function renderNotice() {
     `<div class="badge">Wait</div>` +
     soundButton() +
     `</div>` +
-    `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>`;
+    `<div class="waiting"><b>${escapeHtml(notice.title)}</b><br>${escapeHtml(notice.text)}</div>` +
+    statsHtml();
 }
 
 // The screen keeps the series score across rematches; this phone says where the
@@ -974,6 +981,33 @@ function seriesLine() {
 function masterName() {
   const master = (lobby && lobby.humans ? lobby.humans : []).find((p) => p.master);
   return master ? master.name : 'The master';
+}
+
+// The saved numbers are public, so they are checked again here before they are
+// drawn: a string, a negative number or a missing field just reads as zero.
+function statsHtml() {
+  const s = stats;
+  if (!s || typeof s !== 'object') return '';
+  const n = (value) => {
+    const num = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 0;
+    return num > 0 ? Math.min(1000000, num) : 0;
+  };
+  const cell = (label, value) =>
+    `<div class="stat"><span class="k">${label}</span><span class="v">${value}</span></div>`;
+  return (
+    `<div class="stats">` +
+    `<div class="stats-head">Your stats</div>` +
+    `<div class="stats-grid">` +
+    cell('Games', n(s.games)) +
+    cell('Won', n(s.wins)) +
+    cell('Hands', n(s.hands)) +
+    cell('Hands won', n(s.handsWon)) +
+    cell('Streak', n(s.streak)) +
+    cell('Best streak', n(s.bestStreak)) +
+    cell('Throw-ins', n(s.throwIns)) +
+    cell('Get-Outs', n(s.mercy)) +
+    `</div></div>`
+  );
 }
 
 function renderLobby() {
@@ -1046,6 +1080,7 @@ function renderLobby() {
     ` &middot; ${lobby.mode === 'six' ? 'set to 6' : lobby.mode === 'four' ? 'set to 4' : 'auto'}</span>` +
     seriesLine() +
     `</div>` +
+    statsHtml() +
     setup +
     `<div class="section-title">Your colour &middot; ${myColour === null ? 'waiting for one' : COLOR_NAMES[myColour]}</div>` +
     notice +
@@ -1107,6 +1142,7 @@ function renderOver() {
     ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count)}"></span>` +
     `${escapeHtml(teamName(you.team, pub.count))}</div>` +
     seriesLine() +
+    statsHtml() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
     // The master owns the TV's result card: they can lift it to put the finished
     // board back up for a look, and bring the result back afterwards.

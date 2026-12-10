@@ -675,6 +675,15 @@ button.gold {
   color: var(--team);
 }
 
+/* One quiet line under a winning card: the player's own best streak. */
+.winner-streak {
+  margin-top: 3px;
+  font-family: var(--display);
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  color: rgba(242, 246, 252, 0.66);
+}
+
 /* A wrapped flex row so a last odd stat card sits centred under the others. */
 .victory-stats {
   display: flex;

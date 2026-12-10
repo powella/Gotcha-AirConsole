@@ -1625,6 +1625,43 @@ body::before {
   letter-spacing: 0.06em;
 }
 
+/* The player's saved career numbers: a small two-column card, quiet enough to
+   sit under the board card without pushing Ready off the screen. */
+.stats {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #0f1622;
+}
+
+.stats-head {
+  margin-bottom: 6px;
+  font-family: var(--display);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #a3b6cf;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 14px;
+}
+
+.stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stat .v {
+  font-family: var(--display);
+  color: var(--text);
+}
+
 /* Your own row in the lobby list is the colour you will be moving. */
 .lobby-row.you {
   border-color: rgba(255, 255, 255, 0.22);

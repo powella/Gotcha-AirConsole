@@ -47,6 +47,10 @@ export function createGame(count, names) {
       needAssistChoice: false,
       stuck: 0,
       mercy: false,
+      // Counters for the saved career numbers, never for the rules: a throw-in
+      // made with every marble still in base, and a mercy Get-Out granted.
+      throwIns: 0,
+      mercyEarned: 0,
       // Gotchas this player landed during the match, for the final scoreboard.
       captures: 0,
     });
@@ -133,6 +137,7 @@ export function dealHand(g) {
     const inBase = player.marbles.filter((m) => m.zone === 'base').length;
     if (!player.finished && inBase === MARBLES && player.stuck >= 3) {
       player.mercy = true;
+      player.mercyEarned += 1;
       player.stuck = 0;
       logEvent(g, `${player.name} is granted a mercy Get-Out this hand.`);
     } else {
@@ -440,8 +445,12 @@ export function tossHand(g, seat) {
   g.selection[seat] = null;
   g.splitAlloc[seat] = [];
   const trapped = player.marbles.every((m) => m.zone === 'base');
-  if (trapped) player.stuck += 1;
-  else player.stuck = 0;
+  if (trapped) {
+    player.stuck += 1;
+    player.throwIns += 1;
+  } else {
+    player.stuck = 0;
+  }
   logEvent(g, `${player.name} throws in ${count} card${count === 1 ? '' : 's'}.`);
   g.lastPlay = {
     seat: player.seat,

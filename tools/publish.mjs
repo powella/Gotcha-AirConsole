@@ -39,6 +39,7 @@ const DEPLOY_SET = [
   'shared/engine.js',
   'shared/rules.js',
   'shared/seats.js',
+  'shared/stats.js',
 ];
 
 const USAGE = `Usage: node tools/publish.mjs [--out <folder>]

@@ -26,6 +26,7 @@ import {
   teamOf,
 } from '../shared/config.js';
 import { restorableSeat } from '../shared/seats.js';
+import { STATS_KEY, sanitizeStats, recordGame, resultForGame } from '../shared/stats.js';
 
 // Bay tints: a lighter shade of the same hue used for the base bays, which
 // need extra brightness to hold up when empty. Blue, purple and orange sit
@@ -147,7 +148,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-04 team colours';
+const BUILD = '2026-12-10 player stats';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -163,6 +164,15 @@ let rematchVotes = new Set();
 const SERIES_TARGET = 3;
 let series = { wins: [0, 0], games: 0, complete: false };
 let seriesRecorded = false;
+// Saved career numbers, keyed by AirConsole uid. The server copy is public and
+// anybody can tamper with it, so a value is only ever read through
+// sanitizeStats() before it is shown or added to.
+const playerStats = new Map();
+const statsRequested = new Set();
+// Uids whose finished game is already counted in memory. A slow load that
+// arrives afterwards must not put the old saved numbers back.
+const statsCounted = new Set();
+let statsSaved = false;
 // Confetti streams behind the winners' cards on the victory screen.
 let confetti = [];
 let confettiFrameId = 0;
@@ -1044,6 +1054,7 @@ async function boot() {
       airconsole.onConnect = handleConnect;
       airconsole.onDisconnect = handleDisconnect;
       airconsole.onMessage = handleMessage;
+      airconsole.onPersistentDataLoaded = handlePersistentData;
     } else {
       demoOverlay(
         'No AirConsole',
@@ -1053,6 +1064,83 @@ async function boot() {
   }
   updatePanel();
   requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ stats
+
+// The saved numbers live against a uid, not a device, so a phone that drops and
+// comes back with a new device id still finds its own record.
+function uidFor(deviceId) {
+  if (!airconsole || deviceId === null || deviceId === undefined) return null;
+  try {
+    const uid = airconsole.getUID(deviceId);
+    return typeof uid === 'string' && uid ? uid : null;
+  } catch {
+    return null;
+  }
+}
+
+// The screen must name the uids it wants: from API 1.9.0 there is no default
+// uid on the screen. One request per uid is enough; the answer is kept.
+function loadStats(uid) {
+  if (!airconsole || !uid || playerStats.has(uid) || statsRequested.has(uid)) return;
+  statsRequested.add(uid);
+  try {
+    airconsole.requestPersistentData([uid]);
+  } catch {
+    statsRequested.delete(uid);
+  }
+}
+
+// Answers requestPersistentData(): an object that maps each uid to its own bag
+// of key-value pairs. The bag, the key and every number in it are untrusted.
+function handlePersistentData(data) {
+  if (!data || typeof data !== 'object') return;
+  let changed = false;
+  for (const uid of Object.keys(data)) {
+    if (!uid || statsCounted.has(uid)) continue;
+    const bag = data[uid];
+    const saved = bag && typeof bag === 'object' ? bag[STATS_KEY] : undefined;
+    playerStats.set(uid, sanitizeStats(saved));
+    statsRequested.delete(uid);
+    changed = true;
+  }
+  if (!changed) return;
+  if (game) sendAll();
+  else sendLobbyAll();
+}
+
+// What a phone is shown. Null until the saved numbers arrive, so a first-time
+// player sees zeros once the server has said there is nothing to load.
+function statsFor(rec) {
+  if (!rec || !rec.uid) return null;
+  return playerStats.get(rec.uid) || null;
+}
+
+// A finished game is counted once per player, at the end screen and never on a
+// hand. A phone that has already gone is still credited: the seat kept its uid.
+function recordStats() {
+  if (!game || game.phase !== 'over' || statsSaved) return;
+  statsSaved = true;
+  // Without synchronize_time the SDK has no server clock, so the saved time is
+  // this screen's own clock in milliseconds.
+  const now = Date.now();
+  for (const rec of seats.filter(Boolean)) {
+    // Seats filled by the house have no uid and no record. A human whose phone
+    // dropped is still credited: the bot only covered the seat, and the uid and
+    // the colour stayed at the table.
+    if (!rec.uid) continue;
+    const result = resultForGame(game, rec.seat);
+    if (!result) continue;
+    const next = recordGame(playerStats.get(rec.uid), result, now);
+    playerStats.set(rec.uid, next);
+    statsCounted.add(rec.uid);
+    try {
+      airconsole.storePersistentData(STATS_KEY, next, rec.uid);
+    } catch {
+      /* storage off: the numbers still hold for this session */
+    }
+  }
 }
 
 // ------------------------------------------------------------------ lobby
@@ -1226,6 +1314,8 @@ function seatForReady(rec) {
 
 function handleConnect(deviceId) {
   markAlive(deviceId);
+  const uid = uidFor(deviceId);
+  if (uid) loadStats(uid);
   let rec = seats.find((s) => s && s.deviceId === deviceId);
 
   if (game) {
@@ -1234,6 +1324,7 @@ function handleConnect(deviceId) {
       return;
     }
     // A returning phone takes its seat back from the bot that covered it.
+    if (uid) rec.uid = uid;
     rec.online = true;
     rec.bot = false;
     if (rec.seat < game.count) game.players[rec.seat].name = rec.name;
@@ -1247,6 +1338,7 @@ function handleConnect(deviceId) {
   if (!rec) {
     rec = {
       deviceId,
+      uid: uid || null,
       seat: -1,
       name: (airconsole.getNickname(deviceId) || '').trim() || `Guest ${connectSeq + 1}`,
       online: true,
@@ -1258,6 +1350,7 @@ function handleConnect(deviceId) {
   } else {
     logConn(`device ${deviceId} came back to the lobby (${rec.name})`);
   }
+  if (uid) rec.uid = uid;
   rec.online = true;
   // A phone that drops and rejoins confirms again before the match starts.
   rec.ready = false;
@@ -1304,10 +1397,14 @@ function handleDisconnect(deviceId) {
 function sendFullNotice(deviceId) {
   if (!airconsole) return;
   const rec = seats.find((s) => s && s.deviceId === deviceId);
+  const uid = uidFor(deviceId);
+  if (uid) loadStats(uid);
   airconsole.message(deviceId, {
     t: 'notice',
     title: 'Match in progress',
     text: 'Every seat is taken. You can join the next match.',
+    // A waiting phone still gets its own saved numbers, even with no seat.
+    stats: uid && !statsCounted.has(uid) ? playerStats.get(uid) || null : null,
     // A phone waiting for a seat can still be the table's master - the board
     // fills around the phones already in the room - so it keeps the room's
     // volume controls and is told what the mix currently is.
@@ -1372,6 +1469,9 @@ function restoreSeat(rec, deviceId, nickname) {
   const previous = rec.deviceId;
   markAlive(deviceId);
   rec.deviceId = deviceId;
+  // The seat keeps its saved numbers only when the same player comes back.
+  rec.uid = uidFor(deviceId) || rec.uid || null;
+  if (rec.uid) loadStats(rec.uid);
   rec.online = true;
   rec.bot = false;
   rec.ready = false;
@@ -1397,7 +1497,9 @@ function takeOverSeat(deviceId) {
   const seat = target.seat;
   const name = (airconsole.getNickname(deviceId) || '').trim() || `Player ${seat + 1}`;
   const previous = game.players[seat].name;
-  seats[seat] = { deviceId, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
+  const uid = uidFor(deviceId);
+  if (uid) loadStats(uid);
+  seats[seat] = { deviceId, uid: uid || null, seat, name, online: true, bot: false, ready: false, seq: connectSeq++ };
   markAlive(deviceId);
   game.players[seat].name = name;
   logConn(`device ${deviceId} took seat ${seat + 1}: ${previous} is now played by ${name}`);
@@ -1480,6 +1582,7 @@ function startMatch(live, count) {
   // A finished series is never extended: the next match opens a fresh one.
   if (series.complete) resetSeries();
   seriesRecorded = false;
+  statsSaved = false;
   // A colour is a seat, so the phones keep the seats they picked and bots stand
   // in the empty ones: every position on the board has one player, and no phone
   // is ever moved out of the colour it chose.
@@ -1538,6 +1641,7 @@ function startDemo(count) {
 function resetToLobby() {
   // Leaving the board closes whatever round was open, even a half-played one.
   signalRound(0);
+  statsSaved = false;
   game = null;
   board = null;
   boardCanvas = null;
@@ -1683,6 +1787,7 @@ function profilePicture(seat) {
 function winnerCard(seat) {
   const rec = seats[seat];
   const name = game.players[seat].name;
+  const saved = statsFor(rec);
   const picture = profilePicture(seat);
   const initials =
     name
@@ -1699,6 +1804,9 @@ function winnerCard(seat) {
       : `<div class="winner-fallback">${escapeHtml(initials)}</div>`) +
     `<div class="winner-name">${escapeHtml(name)}</div>` +
     `<div class="winner-tag">${rec && rec.bot ? 'Bot partner' : 'Winning partner'}</div>` +
+    (saved && saved.bestStreak > 0
+      ? `<div class="winner-streak">Best streak: ${saved.bestStreak}</div>`
+      : '') +
     `</div>`
   );
 }
@@ -2010,6 +2118,7 @@ function sendStateTo(deviceId) {
   const you = personalView(game, rec.seat);
   you.isMaster = rec.seat === masterSeat();
   you.audio = audioPayload();
+  you.stats = statsFor(rec);
   // A phone needs to know which screen the table is on to offer the right
   // button: the result card, or the finished board the master sent it back to.
   const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
@@ -2032,6 +2141,7 @@ function sendLobbyTo(deviceId) {
       isMaster: rec.seat === masterSeat(),
       ready: Boolean(rec.ready),
       series: seriesFor(teamOf(Math.max(0, rec.seat))),
+      stats: statsFor(rec),
     },
   });
 }
@@ -2047,6 +2157,7 @@ function sendLobbyAll() {
 function sendAll() {
   settleBotAssists();
   recordSeries();
+  recordStats();
   if (game && airconsole) {
     const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
     pub.review = reviewBoard;
@@ -2067,6 +2178,9 @@ function sendAll() {
       // that is and what the mix currently is.
       you.isMaster = rec.seat === masterSeat();
       you.audio = audioPayload();
+      // The career numbers ride along with every state, so the phone shows the
+      // same record on the end screen as it did in the lobby.
+      you.stats = statsFor(rec);
       airconsole.message(rec.deviceId, { t: 'state', pub, you });
     }
   } else if (!game) {
