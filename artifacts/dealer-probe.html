@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dealer probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      .pair {
+        display: flex;
+        gap: 14px;
+        justify-content: center;
+        padding: 10px;
+      }
+      iframe {
+        display: block;
+        width: 360px;
+        height: 760px;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="pair">
+      <iframe id="dealer" title="Gotcha controller, the dealer"></iframe>
+      <iframe id="waiting" title="Gotcha controller, waiting"></iframe>
+    </div>
+    <script>
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const appRoot = new URL('../', location.href).href;
+      const waitFor = (fn, ms) =>
+        new Promise((resolve, reject) => {
+          const start = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - start > ms) return reject(new Error('timeout'));
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      const dealState = (mySeat, dealerSeat) => ({
+        t: 'state',
+        pub: {
+          phase: 'playing',
+          count: 4,
+          turnSeat: (dealerSeat + 1) % 4,
+          dealer: dealerSeat,
+          dealerName: 'Card Shark',
+          dealerColor: 'Blue',
+          handNumber: 2,
+          handSize: 6,
+          dealSeq: 4,
+          deckLeft: 84,
+          discarded: 12,
+          paused: false,
+          dealing: true,
+          turnLeftMs: null,
+          lastPlay: null,
+          players: [
+            { seat: 0, name: 'Marble Mike' },
+            { seat: 1, name: 'Card Shark' },
+            { seat: 2, name: 'Jack Swap' },
+            { seat: 3, name: 'Queen Rox' },
+          ],
+          marbles: [[], [], [], []],
+          log: [],
+        },
+        you: {
+          seat: mySeat,
+          name: mySeat === 1 ? 'Card Shark' : 'Marble Mike',
+          team: mySeat % 2,
+          color: mySeat === 1 ? 'Blue' : 'Red',
+          finished: false,
+          isTurn: false,
+          controlSeat: mySeat,
+          controlName: null,
+          isMaster: false,
+          mercy: false,
+          hand: [
+            { rank: '7', suit: 'H' },
+            { rank: 'K', suit: 'S' },
+            { rank: 'J', suit: 'D' },
+            { rank: 'Q', suit: 'C' },
+            { rank: 'A', suit: 'H' },
+            { rank: '4', suit: 'S' },
+          ],
+          cards: [],
+          canToss: false,
+          assist: null,
+          needAssistChoice: false,
+          selection: null,
+          split: null,
+          handNumber: 2,
+          handSize: 6,
+          audio: { music: 100, sfx: 70, musicOn: true, track: 'calm' },
+          series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+        },
+      });
+
+      async function mount(frame, state, readySelector) {
+        const html = await fetch(new URL('../controller.html', location.href)).then((r) => r.text());
+        const doc = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><base href="${appRoot}"><script src="${stubUrl}"><\/script>`
+        );
+        frame.srcdoc = doc;
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 6000);
+        await waitFor(() => frame.contentWindow.__ac, 6000);
+        frame.contentWindow.__fire.message(11, state);
+        await waitFor(() => frame.contentDocument.querySelector(readySelector), 3000);
+      }
+
+      (async () => {
+        await Promise.all([
+          mount(document.getElementById('dealer'), dealState(1, 1), '[data-act="shuffle"]'),
+          mount(document.getElementById('waiting'), dealState(0, 1), '.dealer-line'),
+        ]);
+        window.__ready = true;
+      })();
+    </script>
+  </body>
+</html>

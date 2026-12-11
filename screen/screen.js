@@ -12,6 +12,7 @@ import {
   setSplitAlloc,
   note,
   finishDealing,
+  nextDealerSeat,
   setPaused,
 } from '../shared/engine.js';
 import { buildBoard, countMarks, positionOf } from '../shared/board.js';
@@ -102,6 +103,14 @@ const params = new URLSearchParams(location.search);
 const hashParams = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
 const demoParam = Number(params.get('demo') || hashParams.get('demo'));
 const demoMode = demoParam === 4 || demoParam === 6;
+// Motion can be forced either way from the URL, which is also how the harness
+// runs the screen without waiting out the card animation on every hand.
+const motionParam = params.get('motion');
+const reducedMotion =
+  Boolean(window.__reduceMotion) ||
+  motionParam === 'reduce' ||
+  (motionParam !== 'full' &&
+    Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
 
 let airconsole = null;
 let seats = [];
@@ -136,11 +145,25 @@ let turnWarned = false;
 // Pause and deal are table phases with their own timers; the last frame time is
 // shared so both can be measured against the same clock the turn uses.
 let clockNow = 0;
+// The shuffle and deal beat at the head of every hand. The dealer's phone opens
+// it; if that phone has gone the TV deals by itself after DEAL_WAIT_MS, so a
+// dropped controller can never leave the table holding a hand it cannot play.
+const DEAL_WAIT_MS = 4000;
+const SHUFFLE_MS = 950;
+const CARD_MS = 110;
+const DEAL_SETTLE_MS = 280;
+// Longer than the wait and the whole animation, so it only fires when the frame
+// loop itself has stopped: the hand is never held on a stalled TV.
+const DEAL_BACKSTOP_MS = DEAL_WAIT_MS + SHUFFLE_MS + 6 * 6 * CARD_MS + DEAL_SETTLE_MS + 1500;
 let dealTimer = 0;
-let dealStart = 0;
 let dealKey = '';
-// The shuffle and deal beat at the head of every hand. Play is held for it.
-const DEAL_MS = 1200;
+let dealPlan = null; // the running beat, or null while the TV waits for the dealer
+let dealWaitFrom = 0; // clock when the TV started waiting for the dealer's phone
+let dealWaitMs = 0;
+let dealAsked = false; // the dealer's phone has pressed Shuffle and deal
+// The dealer of the last game, so the next game can start one seat on. Cleared
+// only by a reload: a rematch and a fresh lobby match are both new games.
+let lastDealerSeat = null;
 let lastTurnKey = '';
 let lastPhase = 'lobby';
 let prevHome = {};
@@ -148,7 +171,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-10 player stats';
+const BUILD = '2026-12-10 dealer';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -407,31 +430,104 @@ window.addEventListener('keydown', (event) => {
 
 // ---------------------------------------------------------------- shuffle & deal
 
-// Each hand opens with a shuffle and a deal the whole table can see. The screen
-// owns the beat: it holds play for it, runs the card animation, then releases
-// the engine and lets the bots think again.
-function watchDeal() {
-  if (!game) {
-    dealKey = '';
-    return;
-  }
-  if (!game.dealing) {
-    if (dealTimer) {
-      clearTimeout(dealTimer);
-      dealTimer = 0;
-    }
+// Each hand opens with a shuffle and a deal the whole table can see. The dealer's
+// phone starts the beat; the TV only watches for that and runs the cards. The
+// engine has already dealt the hand, so nothing here can hold a state that is
+// already dealt: this is a sign, not a lock.
+function watchDeal(now) {
+  if (!game || !game.dealing) {
+    if (dealKey) clearDeal();
     return;
   }
   const key = `${game.handNumber}:${game.dealSeq || 0}`;
-  if (key === dealKey) return;
-  dealKey = key;
-  dealStart = clockNow;
-  if (dealTimer) clearTimeout(dealTimer);
-  dealTimer = setTimeout(finishDealNow, DEAL_MS);
+  if (key !== dealKey) {
+    clearDeal();
+    dealKey = key;
+    // Only a live phone is waited for. A bot seat or a lost phone has nobody to
+    // press the button, so the TV deals at once instead of stalling.
+    dealWaitMs = dealerPhone() ? DEAL_WAIT_MS : 0;
+    dealWaitFrom = now;
+    dealTimer = setTimeout(finishDealNow, DEAL_BACKSTOP_MS);
+  }
+  if (!dealPlan) {
+    if (!dealAsked && now - dealWaitFrom < dealWaitMs) return;
+    startDealBeat(now);
+    if (!dealPlan) return;
+  }
+  if (now - dealPlan.start >= dealPlan.total) finishDealNow();
+}
+
+function clearDeal() {
+  if (dealTimer) {
+    clearTimeout(dealTimer);
+    dealTimer = 0;
+  }
+  dealKey = '';
+  dealPlan = null;
+  dealAsked = false;
+}
+
+// The seat whose phone may open the hand, or null when a bot holds that seat and
+// there is nobody to wait for.
+function dealerPhone() {
+  if (!game) return null;
+  const rec = seats[game.dealer];
+  if (!rec || rec.bot || !rec.online) return null;
+  return rec;
+}
+
+// The whole beat for this hand: the shuffle, one card at a time round the table,
+// then the settle. Read by the opening marble launch too, so the marbles leave
+// the bays after the cards, never under them.
+function dealBeatMs() {
+  if (!game) return 0;
+  return SHUFFLE_MS + game.count * game.handSize * CARD_MS + DEAL_SETTLE_MS;
+}
+
+// The dealer's phone pressed the button. Any phone may send the message; only
+// the dealer's own seat is taken, and a second press is ignored.
+function startDealNow(seat) {
+  if (!game || !game.dealing) return false;
+  if (seat !== game.dealer) return false;
+  if (dealAsked) return true;
+  dealAsked = true;
+  if (!dealPlan) startDealBeat(clockNow || performance.now());
+  return true;
+}
+
+// Lays out the card order and starts the clock. The order is the way a table
+// deals by hand: one card to each seat in turn, starting on the dealer's left,
+// then round again. It is only a picture: the engine hands every seat its cards
+// when the hand opens, and this never changes a hand.
+function startDealBeat(now) {
+  if (!game || !game.dealing) return;
+  dealAsked = true;
+  const order = [];
+  if (!reducedMotion) {
+    for (let card = 0; card < game.handSize; card += 1) {
+      for (let step = 0; step < game.count; step += 1) {
+        order.push((game.dealer + 1 + step) % game.count);
+      }
+    }
+  }
+  dealPlan = {
+    start: now,
+    order,
+    total: order.length * CARD_MS + (reducedMotion ? 0 : SHUFFLE_MS + DEAL_SETTLE_MS),
+  };
+  if (reducedMotion) {
+    // No animation: skip straight to the dealt state the engine already holds.
+    finishDealNow();
+    return;
+  }
+  SFX.shuffle();
 }
 
 function finishDealNow() {
-  dealTimer = 0;
+  if (dealTimer) {
+    clearTimeout(dealTimer);
+    dealTimer = 0;
+  }
   if (!game || !game.dealing) return;
   finishDealing(game);
   sendAll();
@@ -457,6 +553,13 @@ function tone(freq, dur, { to = 0, type = 'sine', gain = 0.06, delay = 0 } = {})
 }
 
 const SFX = {
+  // A soft riffle: five quick ticks under the shuffle, so the table hears the
+  // deck being opened even when nobody is looking at the centre plate.
+  shuffle: () => {
+    for (let i = 0; i < 6; i += 1) {
+      tone(340 + i * 26, 0.05, { type: 'triangle', gain: 0.028, delay: i * 0.12 });
+    }
+  },
   capture: () => tone(220, 0.24, { to: 90, type: 'triangle', gain: 0.09 }),
   swap: () => {
     tone(520, 0.14, { to: 760, gain: 0.055 });
@@ -1589,22 +1692,27 @@ function startMatch(live, count) {
   seats = [];
   for (let i = 0; i < count; i += 1) {
     const rec = live.find((r) => r.seat === i);
+    // A demo seat arrives here flagged as a bot and stays one, so the demo
+    // board plays itself instead of waiting on a phone that will never answer.
     seats[i] = rec
-      ? { ...rec, seat: i, bot: false, online: true }
+      ? { ...rec, seat: i, bot: rec.bot === true, online: true }
       : { deviceId: null, seat: i, name: `Bot ${i + 1}`, bot: true, online: true };
   }
   focusMarble = null;
   turnKey = '';
   turnEnds = 0;
-  dealKey = '';
-  if (dealTimer) {
-    clearTimeout(dealTimer);
-    dealTimer = 0;
-  }
+  clearDeal();
   lastTurnKey = '';
   lastPhase = 'playing';
   prevHome = {};
-  game = createGame(count, seats.map((s) => s.name));
+  // A new game always moves the deal on by one from the last dealer, so the same
+  // seat does not open two games in a row at this table.
+  game = createGame(
+    count,
+    seats.map((s) => s.name),
+    lastDealerSeat === null ? {} : { dealer: nextDealerSeat({ count, dealer: lastDealerSeat }) }
+  );
+  lastDealerSeat = game.dealer;
   board = buildBoard(count, game.trackLength);
   boardCanvas = null;
   animUntil = 0;
@@ -1651,11 +1759,7 @@ function resetToLobby() {
   lastPhase = 'lobby';
   prevHome = {};
   focusMarble = null;
-  dealKey = '';
-  if (dealTimer) {
-    clearTimeout(dealTimer);
-    dealTimer = 0;
-  }
+  clearDeal();
   rematchVotes = new Set();
   clockEl.hidden = true;
   animUntil = 0;
@@ -2186,7 +2290,6 @@ function sendAll() {
   } else if (!game) {
     sendLobbyAll();
   }
-  watchDeal();
   tableSounds();
   updatePanel();
   if (game && game.phase === 'over') {
@@ -2314,6 +2417,11 @@ function handleMessage(deviceId, data) {
 
   const seat = rec.seat;
   switch (data.t) {
+    case 'shuffle':
+      // The dealer's phone opens the hand. A message from any other seat is
+      // refused inside startDealNow, so the TV cannot be made to deal early.
+      startDealNow(seat);
+      break;
     case 'select':
       if (data.cardIdx === undefined || data.cardIdx === null) focusMarble = null;
       setSelection(game, seat, data.cardIdx === undefined ? null : data.cardIdx, data.key || null);
@@ -2393,7 +2501,7 @@ function launchOpeningMarbles() {
       id: launch.id,
       from,
       to,
-      start: now + DEAL_MS + 40 + i * 80,
+      start: now + dealBeatMs() + 40 + i * 80,
       dur: 420,
       hop: true,
     });
@@ -2783,6 +2891,7 @@ function drawSeatDecorations(now) {
     const base = board.bases[seat];
     const laneAngle = Math.atan2(base.dir.y, base.dir.x);
     const active = game.turnSeat === seat && game.phase === 'playing';
+    const isDealer = game.dealer === seat;
     const pulse = 0.5 + 0.5 * Math.sin(now / 320);
     const branch = base.branch;
     const start = board.starts[seat];
@@ -2957,6 +3066,27 @@ function drawSeatDecorations(now) {
     ctx.lineWidth = 3.2;
     ctx.strokeStyle = rgba(bay, active ? 1 : 0.88);
     ctx.stroke();
+
+    // The dealer sign: the bay's own border glows in the player's colour. The
+    // turn mark is a bright gold ring that pulses with the clock, so this one
+    // stays wide, steady and in colour: a calm owner of the deck, not a turn.
+    if (isDealer) {
+      const breathe = 0.5 + 0.5 * Math.sin(now / 1500);
+      ctx.save();
+      ctx.globalAlpha = edgeAlpha;
+      ctx.shadowColor = rgba(color, 0.95);
+      ctx.shadowBlur = 22 + 8 * breathe;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = rgba(lighten(color, 0.28), 0.5 + 0.16 * breathe);
+      roundRect(ctx, -60, -60, 120, 120, 22);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = rgba('#ffffff', 0.2 + 0.12 * breathe);
+      roundRect(ctx, -66, -66, 132, 132, 26);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
 
     ctx.save();
@@ -3009,6 +3139,26 @@ function drawSeatDecorations(now) {
     ctx.fillText(label, labelX, labelY);
     ctx.restore();
 
+    // The word DEALER under the name tag, so the sign never rests on colour
+    // alone: some of the table cannot tell two of these colours apart.
+    if (isDealer) {
+      ctx.save();
+      ctx.globalAlpha = edgeAlpha;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px Orbitron, "Trebuchet MS", sans-serif';
+      const tagW = Math.max(62, ctx.measureText('DEALER').width + 18);
+      roundRect(ctx, labelX - tagW / 2, labelY + 15, tagW, 19, 9.5);
+      ctx.fillStyle = rgba(color, 0.24);
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = rgba(color, 0.85);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('DEALER', labelX, labelY + 25);
+      ctx.restore();
+    }
+
     // Start spot: a hollow launch socket, never a filled disc. It reads as the
     // berth the launch marble sits in at the deal and leaves from on its turn,
     // where a solid pad looked like a second marble on the board.
@@ -3056,51 +3206,129 @@ function stackingOffset(list, index) {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
-// The shuffle and deal at the head of a hand: one card back flies from the
-// centre plate to each base bay while the hand is announced.
+// The deck sits on the centre plate at the plate's own angle, so the shuffle and
+// the deal read as the table's deck rather than a panel drawn over the board.
+const DECK = { x: 500, y: 490, angle: -0.35 };
+
+// One card back. Plain fills and one short stroke each: this runs up to six at a
+// time during the deal, so it must stay cheap on a weak TV.
+function dealCard(x, y, rot, alpha, color) {
+  if (alpha <= 0.01) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.globalAlpha = alpha;
+  roundRect(ctx, -17, -23, 34, 46, 5);
+  ctx.fillStyle = '#f6f3eb';
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(8,12,18,0.55)';
+  ctx.stroke();
+  roundRect(ctx, -12.5, -18.5, 25, 37, 3);
+  ctx.fillStyle = rgba(color, 0.4);
+  ctx.fill();
+  ctx.restore();
+}
+
+// The hand number and its size, under the deck and inside the plate.
+function drawDealText(handNumber, handSize, waiting) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = '700 12px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = waiting ? 'rgba(255,210,87,0.85)' : '#ffd257';
+  ctx.fillText(`HAND ${handNumber}`, 500, 550);
+  ctx.font = '600 9.5px Orbitron, "Trebuchet MS", sans-serif';
+  ctx.fillStyle = 'rgba(186,202,224,0.92)';
+  ctx.fillText(`${handSize} CARDS EACH`, 500, 566);
+  ctx.restore();
+}
+
+// The shuffle and deal at the head of a hand. It reads the plan watchDeal made
+// and never touches the game: the cards are already in the hands, this only
+// shows them arriving, so a late frame can neither hold nor change a hand.
 function drawDeal(now) {
   if (!game || !game.dealing || !board) return;
-  const t = Math.max(0, Math.min(1, (now - dealStart) / DEAL_MS));
+  const color = colorOf(game.dealer);
+  const dealerName = String(game.players[game.dealer].name || '').toUpperCase();
 
-  ctx.save();
-  game.players.forEach((player, i) => {
-    const step = Math.max(0, Math.min(1, (t - i * 0.055) / 0.6));
-    const e = step < 0.5 ? 2 * step * step : 1 - Math.pow(-2 * step + 2, 2) / 2;
-    const base = board.bases[player.seat].center;
-    const x = 500 + (base.x - 500) * e;
-    const y = 500 + (base.y - 500) * e - Math.sin(Math.PI * e) * 46;
+  // Waiting for the dealer's phone: the deck breathes in their colour.
+  if (!dealPlan) {
+    const breathe = 0.5 + 0.5 * Math.sin(now / 700);
+    const halo = ctx.createRadialGradient(DECK.x, DECK.y, 8, DECK.x, DECK.y, 88);
+    halo.addColorStop(0, rgba(color, 0.26 + 0.14 * breathe));
+    halo.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(DECK.x, DECK.y, 88, 0, TAU);
+    ctx.fill();
+    for (let i = 4; i >= 1; i -= 1) {
+      dealCard(DECK.x + i * 1.6, DECK.y - i * 2.2, DECK.angle, 0.92, color);
+    }
     ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(e * Math.PI * 0.5);
-    ctx.globalAlpha = 0.15 + 0.85 * Math.min(1, step * 4);
-    roundRect(ctx, -13, -18, 26, 36, 5);
-    ctx.fillStyle = '#f7f4ec';
-    ctx.fill();
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = 'rgba(8,12,18,0.55)';
-    ctx.stroke();
-    roundRect(ctx, -9, -14, 18, 28, 3);
-    ctx.fillStyle = rgba(colorOf(player.seat), 0.32);
-    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.font = '700 11px Orbitron, "Trebuchet MS", sans-serif';
+    ctx.fillStyle = rgba(lighten(color, 0.35), 0.95);
+    ctx.fillText(`${dealerName} TO DEAL`, 500, 536);
     ctx.restore();
-  });
+    drawDealText(game.handNumber, game.handSize, true);
+    return;
+  }
 
-  // A quiet banner over the centre plate names the hand being dealt.
-  const width = 360;
-  roundRect(ctx, 500 - width / 2, 466, width, 68, 18);
-  ctx.fillStyle = 'rgba(6,10,16,0.88)';
-  ctx.fill();
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = 'rgba(255,210,87,0.65)';
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.font = '700 19px Orbitron, "Trebuchet MS", sans-serif';
-  ctx.fillStyle = '#ffd257';
-  ctx.fillText('SHUFFLE & DEAL', 500, 496);
-  ctx.font = '400 13px Orbitron, "Trebuchet MS", sans-serif';
-  ctx.fillStyle = 'rgba(180,198,220,0.9)';
-  ctx.fillText(`Hand ${game.handNumber} \u00b7 ${game.handSize} cards each`, 500, 518);
-  ctx.restore();
+  const plan = dealPlan;
+  const elapsed = Math.max(0, now - plan.start);
+  const total = plan.order.length;
+  const shuffle = Math.min(1, elapsed / SHUFFLE_MS);
+
+  if (elapsed < SHUFFLE_MS) {
+    // The riffle: two halves lean apart, then come back and stack as one deck.
+    const split = Math.sin(Math.PI * Math.min(1, shuffle / 0.62));
+    for (let i = 3; i >= 1; i -= 1) {
+      dealCard(DECK.x + i * 1.4, DECK.y - i * 2, DECK.angle, 0.9, color);
+    }
+    dealCard(DECK.x - 4 - 25 * split, DECK.y - 2, DECK.angle - 0.1 - 0.14 * split, 1, color);
+    dealCard(DECK.x + 4 + 25 * split, DECK.y + 2, DECK.angle + 0.1 + 0.14 * split, 1, color);
+  } else {
+    // Cards leave the deck one at a time, in the order a table deals them.
+    const dealt = Math.min(total, Math.floor((elapsed - SHUFFLE_MS) / CARD_MS) + 1);
+    const fly = CARD_MS * 2.6;
+    const remaining = total - dealt;
+    for (let i = Math.min(4, remaining); i >= 1; i -= 1) {
+      dealCard(DECK.x + i * 1.6, DECK.y - i * 2.2, DECK.angle, 0.92, color);
+    }
+    for (let k = Math.max(0, dealt - 4); k < dealt; k += 1) {
+      const q = (elapsed - SHUFFLE_MS - k * CARD_MS) / fly;
+      if (q < 0 || q > 1) continue;
+      const base = board.bases[plan.order[k]].center;
+      const e = q < 0.5 ? 2 * q * q : 1 - Math.pow(-2 * q + 2, 2) / 2;
+      const x = DECK.x + (base.x - DECK.x) * e;
+      const y = DECK.y + (base.y - DECK.y) * e - Math.sin(Math.PI * e) * 40;
+      const alpha = q > 0.82 ? (1 - q) / 0.18 : 1;
+      dealCard(x, y, DECK.angle + e * 0.35, alpha, color);
+    }
+
+    // The seat that just caught a card answers with a soft pulse of its own
+    // colour on its bay border: the receiving chair, never the deck.
+    const landed = dealt - 1;
+    if (landed >= 0) {
+      const since = elapsed - (SHUFFLE_MS + landed * CARD_MS + fly);
+      const hold = 420;
+      if (since >= 0 && since < hold) {
+        const seat = plan.order[landed];
+        const base = board.bases[seat];
+        ctx.save();
+        ctx.globalAlpha = 0.44 * (1 - since / hold);
+        ctx.translate(base.center.x, base.center.y);
+        ctx.rotate(base.angle);
+        roundRect(ctx, -60, -60, 120, 120, 22);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = colorOf(seat);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    drawDealText(game.handNumber, game.handSize, false);
+  }
 }
 
 function drawMarbles(now) {
@@ -3370,6 +3598,7 @@ function frame(now) {
   const frozen = paused || Boolean(game && game.phase === 'over' && victoryShown);
   const at = frozen ? 0 : now;
   watchTurn(now);
+  watchDeal(now);
   if (!paused) applyTweens(now);
 
   const width = canvas.clientWidth;
@@ -3466,7 +3695,7 @@ function updatePanel() {
   const finishedSeats = game.players.filter((p) => p.finished).map((p) => p.name);
   panelStatus.innerHTML =
     `<b>Hand ${game.handNumber}</b> &middot; ${game.handSize} cards<br>` +
-    `Dealer: ${escapeHtml(dealer.name)}<br>` +
+    `Dealer: <b style="color:${colorOf(game.dealer)}">${escapeHtml(dealer.name)}</b><br>` +
     `Turn: <b style="color:${colorOf(game.turnSeat)}">${escapeHtml(turn.name)}</b><br>` +
     `Deck left: ${game.deck.length}` +
     (finishedSeats.length ? `<br>Home: ${escapeHtml(finishedSeats.join(', '))}` : '');
@@ -3480,6 +3709,7 @@ function updatePanel() {
         `<div class="player ${game.turnSeat === player.seat ? 'active' : ''} ${player.finished ? 'done' : ''}">` +
         `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
         `<span class="name">${escapeHtml(player.name)}${assist}</span>` +
+        (game.dealer === player.seat ? '<span class="tag">dealer</span>' : '') +
         (isBot(player.seat) && !demoMode ? '<span class="tag">bot</span>' : '') +
         `<span class="dots">${dots}</span></div>`
       );

@@ -9,6 +9,11 @@ import {
   personalView,
   controlSeatOf,
   finishDealing,
+  dealHand,
+  advanceTurn,
+  passDealer,
+  nextDealerSeat,
+  seatLabel,
   setSelection,
   setPaused,
 } from '../shared/engine.js';
@@ -282,4 +287,72 @@ if (planForward(slide, 0, row.marbles[0], 2)) {
   throw new Error('a parked marble was allowed to hop over a parked one into the free hole beyond');
 }
 console.log('home row      : exact landing, no hopping a parked marble, gaps still close');
+
+// ------------------------------------------------------------ the dealer
+// The first dealer of a match is random but seated. After that the deal only
+// passes clockwise, a new deck hands the dealership on, and a new game starts
+// one seat on from the last dealer.
+const seatedOnly = (seat, count) => Number.isInteger(seat) && seat >= 0 && seat < count;
+const firstDealers = Array.from({ length: 60 }, () => createGame(4, ['A', 'B', 'C', 'D']).dealer);
+if (!firstDealers.every((s) => seatedOnly(s, 4))) {
+  throw new Error(`the first dealer is not a seated player: ${firstDealers.join(',')}`);
+}
+if (new Set(firstDealers).size < 2) {
+  throw new Error(`the first dealer is not picked at random: ${firstDealers.join(',')}`);
+}
+
+// A full lap in seat order, and the lap wraps back to the first seat.
+const lap = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+const lapSeats = [lap.dealer];
+for (let i = 0; i < 4; i += 1) lapSeats.push(passDealer(lap));
+if (lapSeats.join(',') !== '0,1,2,3,0') {
+  throw new Error(`the dealer does not pass clockwise: ${lapSeats.join(',')}`);
+}
+if (nextDealerSeat({ count: 6, dealer: 5 }) !== 0) throw new Error('the six-seat deal does not wrap');
+
+// A new game opens one seat on from the last dealer, never on the same seat.
+const nextGame = createGame(4, ['A', 'B', 'C', 'D'], {
+  dealer: nextDealerSeat({ count: 4, dealer: lap.dealer }),
+});
+if (nextGame.dealer !== 1) throw new Error(`a new game did not move the dealer on: ${nextGame.dealer}`);
+
+// A deck that runs out passes the deal on, says so, and opens on six cards.
+const deck = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 2 });
+finishDealing(deck);
+if (deck.dealer !== 2) throw new Error('the pinned dealer was not seated');
+deck.deck = deck.deck.slice(0, 3); // too few for the next hand
+const handsBefore = deck.handNumber;
+dealHand(deck);
+if (deck.dealer !== 3) throw new Error(`a new deck did not pass the deal on: ${deck.dealer}`);
+if (!deck.log.some((e) => e.text === 'End of deck. New dealer is D.')) {
+  throw new Error(`the new deck is not announced: ${deck.log.slice(-2).map((e) => e.text).join(' / ')}`);
+}
+if (deck.handSize !== 6) throw new Error(`a new deck opened on ${deck.handSize} cards, not six`);
+if (!deck.log.some((e) => e.text === 'New hand dealt by D: 6 cards each.')) {
+  throw new Error('the dealer is not named when a hand is dealt');
+}
+if (deck.handNumber !== handsBefore + 1) throw new Error('the new deck did not deal a hand');
+finishDealing(deck);
+
+// The dealer stays put for the whole deck, and the five-card third hand still
+// comes round on time at a four-player table.
+const cadence = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(cadence);
+const cadenceSizes = [cadence.handSize];
+for (let i = 0; i < 2; i += 1) {
+  cadence.hands = cadence.hands.map(() => []);
+  advanceTurn(cadence);
+  finishDealing(cadence);
+  cadenceSizes.push(cadence.handSize);
+}
+if (cadenceSizes.join(',') !== '6,6,5') {
+  throw new Error(`the four-player cadence changed: ${cadenceSizes.join(',')}`);
+}
+if (cadence.dealer !== 0) throw new Error('the dealer moved inside one deck');
+
+// With no nickname to read out, a seat is named by its colour.
+if (seatLabel({ players: [{ name: '' }] }, 2) !== 'Green') {
+  throw new Error('an unnamed dealer is not named by colour');
+}
+console.log('dealer        : random first seat, clockwise lap, new deck and new game pass it on');
 console.log('OK engine simulation passed');

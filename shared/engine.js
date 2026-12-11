@@ -4,6 +4,8 @@
 import { buildDeck, shuffle, kindOf, cardLabel } from './cards.js';
 import * as R from './rules.js';
 import {
+  COLOR_NAMES,
+  HAND_CYCLE_4P,
   HOME_HOLES,
   MARBLES,
   trackLengthFor,
@@ -25,7 +27,38 @@ export function note(g, text) {
   logEvent(g, text);
 }
 
-export function createGame(count, names) {
+// ---------------------------------------------------------------- the dealer
+
+// How a seat is named at the table: the nickname the phone sent, or the colour
+// of the seat when there is no name to read out.
+export function seatLabel(g, seat) {
+  const player = g && g.players ? g.players[seat] : null;
+  const name = String((player && player.name) || '').trim();
+  if (name) return name;
+  const n = COLOR_NAMES.length;
+  const i = Number.isFinite(seat) ? (((Math.trunc(seat) % n) + n) % n) : 0;
+  return COLOR_NAMES[i] || `Seat ${seat + 1}`;
+}
+
+// The next seat clockwise. Seats run in order round the table, so the deal
+// always passes to the player on the dealer's left.
+export function nextDealerSeat(g, from) {
+  const count = (g && (g.count || (g.players || []).length)) || 0;
+  if (count <= 0) return 0;
+  const seat = Number.isFinite(from) ? from : g.dealer;
+  const base = Number.isFinite(seat) ? Math.trunc(seat) : 0;
+  return (((base + 1) % count) + count) % count;
+}
+
+// The one place the dealership moves. A new deck passes it on, and the screen
+// passes it on between games, so the sign, the log line and the turn order can
+// never disagree about who is dealing.
+export function passDealer(g) {
+  g.dealer = nextDealerSeat(g);
+  return g.dealer;
+}
+
+export function createGame(count, names, opts = {}) {
   const trackLength = trackLengthFor(count);
   const players = [];
   for (let seat = 0; seat < count; seat += 1) {
@@ -64,6 +97,13 @@ export function createGame(count, names) {
     launch.p = 0;
   }
 
+  // The first dealer of a match is picked at random from the seated players;
+  // after that the deal only ever passes clockwise. A caller may pin the seat
+  // (the tests do) but the table itself never does.
+  const firstDealer = Number.isInteger(opts.dealer)
+    ? ((opts.dealer % count) + count) % count
+    : Math.floor(Math.random() * count);
+
   const g = {
     count,
     trackLength,
@@ -73,7 +113,9 @@ export function createGame(count, names) {
     discarded: 0,
     hands: players.map(() => []),
     tossed: players.map(() => false),
-    dealer: 0,
+    // The dealer is a seat, and it is part of the saved game state like the
+    // turn: the TV sign, the phone button and the log all read this one value.
+    dealer: firstDealer,
     handCycle: 0,
     handNumber: 0,
     handSize: 6,
@@ -95,6 +137,7 @@ export function createGame(count, names) {
   };
 
   logEvent(g, 'Each seat opens with one marble already on its start spot.');
+  logEvent(g, `${seatLabel(g, g.dealer)} is the dealer.`);
   dealHand(g);
   return g;
 }
@@ -108,22 +151,21 @@ export function dealHand(g) {
   g.lastPlay = null;
   g.dealing = true;
   g.dealSeq = (g.dealSeq || 0) + 1;
-  const size = handSizeFor(g.count, g.handCycle);
-  const needed = size * g.count;
 
-  if (g.deck.length < needed) {
+  // A deck that cannot cover the next hand is replaced, and the deal passes on
+  // clockwise: the player who opens a fresh deck is always the next seat, never
+  // the one who just ran the old one down.
+  if (g.deck.length < handSizeFor(g.count, g.handCycle) * g.count) {
     const leftover = g.deck.length;
     g.deck = shuffle(buildDeck());
     g.discarded += leftover;
-    if (g.count === 6) {
-      g.dealer = (g.dealer + 1) % g.count;
-      g.handCycle = 0;
-      logEvent(g, 'Deck exhausted \u2014 fresh 108 card deck, dealership passes clockwise.');
-    } else {
-      logEvent(g, 'Deck exhausted \u2014 fresh 108 card deck.');
-    }
+    passDealer(g);
+    // A fresh deck opens on the first hand of the cadence, the six-card one.
+    g.handCycle = 0;
+    logEvent(g, `End of deck. New dealer is ${seatLabel(g, g.dealer)}.`);
   }
 
+  const size = handSizeFor(g.count, g.handCycle);
   g.handSize = size;
   g.handNumber += 1;
   g.hands = [];
@@ -148,7 +190,7 @@ export function dealHand(g) {
   g.turnSeat = (g.dealer + 1) % g.count;
   g.selection = {};
   g.splitAlloc = {};
-  logEvent(g, `Hand ${g.handNumber}: shuffled and dealt \u2014 ${size} cards each, dealer ${g.players[g.dealer].name}.`);
+  logEvent(g, `New hand dealt by ${seatLabel(g, g.dealer)}: ${size} cards each.`);
 }
 
 // The deal is a short table phase, so the screen ends it once the cards have
@@ -171,14 +213,10 @@ export function setPaused(g, on) {
 
 function endHand(g) {
   if (g.phase === 'over') return;
-  if (g.count === 4) {
-    if (g.handCycle >= 2) {
-      g.handCycle = 0;
-      g.dealer = (g.dealer + 1) % g.count;
-    } else {
-      g.handCycle += 1;
-    }
-  }
+  // The four-player cadence repeats every third hand, six, six, five. The
+  // dealer stays put for the whole deck: only a fresh deck passes the deal on
+  // (see dealHand), so a dealership is a deck, not a hand count.
+  if (g.count === 4) g.handCycle = (g.handCycle + 1) % HAND_CYCLE_4P.length;
   dealHand(g);
 }
 
@@ -563,6 +601,10 @@ export function publicView(g, opts = {}) {
     count: g.count,
     turnSeat: g.turnSeat,
     dealer: g.dealer,
+    // The dealer's name and colour travel with every state, so the TV and every
+    // phone can name the dealer without guessing at the seats.
+    dealerName: seatLabel(g, g.dealer),
+    dealerColor: COLOR_NAMES[((g.dealer % COLOR_NAMES.length) + COLOR_NAMES.length) % COLOR_NAMES.length],
     handNumber: g.handNumber,
     handSize: g.handSize,
     deckLeft: g.deck.length,

@@ -97,7 +97,15 @@
       // srcdoc keeps the frame same-origin, so the test page can drive it.
       async function mount(iframe, page) {
         const html = await fetch(app(page)).then((r) => r.text());
-        const inject = '<base href="' + APP_ROOT.href + '"><script src="' + STUB_URL + '"><\/script>';
+        // The screen runs with motion reduced so a shuffle and deal does not
+        // cost four seconds on every hand of every test game. The animation has
+        // its own visual check; this harness is about the rules underneath it.
+        const inject =
+          '<base href="' +
+          APP_ROOT.href +
+          '"><script>window.__reduceMotion = true;<\/script><script src="' +
+          STUB_URL +
+          '"><\/script>';
         const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
         if (doc === html) throw new Error(page + ' has no <head> to inject the stub into');
         iframe.srcdoc = doc;
@@ -283,11 +291,76 @@
         // Leave the room back on its default mix for the tests that follow.
         w.__fire.message(11, { t: 'audio', music: 100, sfx: 100, musicOn: true });
 
+        // The dealer: the table declares one, the panel names it, and the seat
+        // itself carries the word DEALER, not just a colour.
+        const firstDeal = started ? started.data.pub : null;
+        const firstDealerSeat = firstDeal && firstDeal.dealer !== undefined ? firstDeal.dealer : null;
+        const firstDealerName = firstDeal ? firstDeal.dealerName || '' : '';
+        const dealerLogLine = firstDealerName + ' is the dealer.';
+        log(
+          'the table declares its dealer on the panel and at the seat',
+          Boolean(firstDeal) &&
+            Number.isInteger(firstDealerSeat) &&
+            firstDealerSeat >= 0 &&
+            firstDealerSeat < 4 &&
+            firstDealerName === firstDeal.players[firstDealerSeat].name &&
+            /Dealer: /.test(w.document.getElementById('status').innerText) &&
+            /DEALER/.test(rowText(w, firstDealerSeat)) &&
+            (firstDeal.log || []).includes(dealerLogLine),
+          firstDeal
+            ? 'seat ' + (firstDealerSeat + 1) + ' (' + firstDealerName + '), panel and row agree'
+            : 'no first hand'
+        );
+
         log(
           'each hand opens with a shuffle and deal phase',
           Boolean(started && started.data.pub.dealing === true),
           started ? 'dealing: ' + started.data.pub.dealing : 'no state'
         );
+
+        // The deal belongs to the dealer's phone. A bot seat has no phone to
+        // wait for, and a phone that is not the dealer cannot open the hand.
+        const deviceForSeat = (seat) => (seat === 0 ? 11 : seat === 1 ? 12 : null);
+        const dealerDevice = firstDealerSeat === null ? null : deviceForSeat(firstDealerSeat);
+        const liveDealing = () => Boolean(lastState(w) && lastState(w).data.pub.dealing);
+        if (dealerDevice && liveDealing()) {
+          const otherDevice = dealerDevice === 11 ? 12 : 11;
+          w.__fire.message(otherDevice, { t: 'shuffle' });
+          await sleep(250);
+          const ignored = liveDealing();
+          log(
+            'a phone that is not the dealer cannot open the hand',
+            ignored,
+            ignored ? 'the hand stayed held' : "the deal started on a stranger's word"
+          );
+          // The dealer's phone drops mid-hand: the TV deals by itself after its
+          // short wait (4 s, see DEAL_WAIT_MS in screen/screen.js).
+          w.__fire.disconnect(dealerDevice);
+          w.__warp(4600);
+          const dealtAlone = await waitFor(() => {
+            const s = lastState(w);
+            return s && s.data.pub.dealing === false ? s : null;
+          }, 2500);
+          log(
+            "the TV deals by itself when the dealer's phone is gone",
+            Boolean(dealtAlone),
+            dealtAlone ? 'hand ' + dealtAlone.data.pub.handNumber + ' dealt' : 'the table stayed held'
+          );
+          w.__fire.connect(dealerDevice);
+          await waitFor(() => (/BOT/.test(rowText(w, firstDealerSeat)) ? null : 'back'), 2500);
+        } else if (firstDealerSeat !== null && !dealerDevice) {
+          const dealtAlone = await waitFor(() => {
+            const s = lastState(w);
+            return s && s.data.pub.dealing === false ? s : null;
+          }, 2500);
+          log(
+            'a dealer seat with no phone deals without waiting',
+            Boolean(dealtAlone),
+            dealtAlone
+              ? 'seat ' + (firstDealerSeat + 1) + ' is a bot, hand ' + dealtAlone.data.pub.handNumber + ' dealt'
+              : 'the table stayed held on a seat with no phone'
+          );
+        }
         const dealt = await waitFor(() => {
           const s = lastState(w);
           return s && s.data.pub.dealing === false ? s : null;
@@ -324,7 +397,8 @@
         // The same device id comes back and must get its own seat again.
         w.__fire.clear();
         w.__fire.connect(12);
-        const back = await waitFor(() => (/^Bob$/.test(rowText(w, 1)) ? rowText(w, 1) : null), 1500);
+        // The row can carry the DEALER tag, so match the name at its start.
+        const back = await waitFor(() => (/^Bob\b/.test(rowText(w, 1)) ? rowText(w, 1) : null), 1500);
         log('the returning phone takes its seat back from the bot', Boolean(back), 'seat 2 row: ' + (back || rowText(w, 1) || '(no row)'));
 
         const state = lastState(w, 12);
@@ -464,7 +538,7 @@
         w.__fire.disconnect(12);
         await waitFor(() => (/BOT/.test(rowText(w, 1)) ? true : null), 1500);
         w.__fire.connect(16);
-        const restored = await waitFor(() => (/^Bob$/.test(rowText(w, 1)) ? rowText(w, 1) : null), 2000);
+        const restored = await waitFor(() => (/^Bob\b/.test(rowText(w, 1)) ? rowText(w, 1) : null), 2000);
         log(
           'a phone returning with a new device id gets its seat back',
           Boolean(restored),
@@ -532,25 +606,38 @@
         );
 
         // The SDK does not always report a suspended phone. Nothing is fired for
-        // this seat: it just stops talking, and the screen has to notice.
+        // this seat: it just stops talking, and the screen has to notice. Wake the
+        // phone first, so its silence is a fresh event in the log rather than one
+        // the table recorded minutes ago and has already scrolled past.
+        w.__fire.message(11, { t: 'ping' });
+        await sleep(250);
         const quiet = await waitFor(() => (/BOT/.test(rowText(w, 0)) ? rowText(w, 0) : null), 20000);
         log(
           'a phone that goes quiet is covered by a bot',
           Boolean(quiet),
           'seat 1 row: ' + (quiet || rowText(w, 0))
         );
+        // Read the panel, not the phone payload: when every phone in the room is
+        // quiet there is nobody left to send a state to, and the panel is the
+        // only place the line is still readable.
         const silenceLine = await waitFor(
-          () => tableLog().find((l) => /went quiet/.test(l)) || null,
-          2000
+          () =>
+            w.document
+              .getElementById('log')
+              .innerText.split('\n')
+              .find((l) => /^\d\d:\d\d:\d\d device 11 went quiet/.test(l)) || null,
+          3000
         );
         log(
           'the silence is logged with a timestamp',
           Boolean(silenceLine),
-          silenceLine || 'no line: ' + tableLog().slice(-2).join(' / ')
+          silenceLine ||
+            'panel log: ' +
+              w.document.getElementById('log').innerText.split('\n').slice(-3).join(' / ')
         );
 
         w.__fire.message(11, { t: 'ping' });
-        const awake = await waitFor(() => (/^Alice$/.test(rowText(w, 0)) ? rowText(w, 0) : null), 3000);
+        const awake = await waitFor(() => (/^Alice\b/.test(rowText(w, 0)) ? rowText(w, 0) : null), 3000);
         log(
           'the quiet phone gets its seat back on the next beat',
           Boolean(awake),
@@ -735,6 +822,16 @@
         w.__pictures = { 31: avatar('#f2545b'), 32: avatar('#3d8bfd') };
         const status = () => w.document.getElementById('status').innerText.replace(/\s+/g, ' ').trim();
         const victory = () => w.document.getElementById('victory');
+
+        // The dealer of the first match, so the rematch can be checked against
+        // it: a new game must open one seat further round the table.
+        let firstDealerSeat = null;
+        const dealerWatch = setInterval(() => {
+          const s = lastState(w);
+          if (firstDealerSeat === null && s && s.data.pub && s.data.pub.phase === 'playing') {
+            firstDealerSeat = s.data.pub.dealer;
+          }
+        }, 40);
 
         // Phones that never beat would be covered by a bot once the silence
         // window passes, so the harness beats for all four while it plays.
@@ -951,6 +1048,9 @@
             if (m.data.you && m.data.you.seat !== undefined) devices.set(m.data.you.seat, deviceId);
           }
           let over = null;
+          // The dealer's phone opens each hand, so the scripted table presses
+          // the button once per deal, exactly as that phone would.
+          let dealtKey = '';
           for (let guard = 0; guard < 3000 && !over; guard += 1) {
             readNew();
             if (!newest) {
@@ -961,10 +1061,15 @@
               over = newest;
               break;
             }
-            // The screen holds play for the shuffle and deal at the head of
-            // every hand, so the scripted table waits it out too.
             if (newest.data.pub.dealing) {
-              await sleep(40);
+              const pub = newest.data.pub;
+              const key = pub.handNumber + ':' + pub.dealSeq;
+              const deviceId = devices.get(pub.dealer);
+              if (deviceId !== undefined && key !== dealtKey) {
+                dealtKey = key;
+                w.__fire.message(deviceId, { t: 'shuffle' });
+              }
+              await sleep(20);
               continue;
             }
             const seat = newest.data.pub.turnSeat;
@@ -1173,6 +1278,14 @@
             ? 'hand ' + second.data.pub.handNumber + ', homes ' + second.data.pub.players.map((p) => p.home).join('/')
             : 'no second match'
         );
+        const secondDealer = second ? second.data.pub.dealer : null;
+        log(
+          'a new match moves the deal on one seat',
+          Boolean(second) && firstDealerSeat !== null && secondDealer === (firstDealerSeat + 1) % 4,
+          firstDealerSeat === null || secondDealer === null
+            ? 'no second dealer'
+            : 'seat ' + (firstDealerSeat + 1) + ' dealt the first match, seat ' + (secondDealer + 1) + ' the second'
+        );
 
         // That second match is played out too, and this time every phone votes
         // for the rematch: the next match deals straight away, on the same seats
@@ -1206,6 +1319,7 @@
         }
         log('a unanimous rematch deals the next match without a trip to the lobby', unanimous, unanimityDetail);
         clearInterval(beat);
+        clearInterval(dealerWatch);
       }
 
       // ----------------------------------------------------------------- phone
@@ -1355,6 +1469,44 @@
         const w = phone.contentWindow;
         const body = () => w.document.body.innerText.replace(/\s+/g, ' ');
         const sentOf = (type) => w.__fire.messages().filter((m) => m.data && m.data.t === type);
+
+        // The dealer: only their phone holds the deal button, and every other
+        // phone is told who is opening the hand.
+        const dealingPub = { ...assistState.pub, dealing: true, handNumber: 2, dealSeq: 7 };
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...dealingPub, dealer: 0, dealerName: 'Alice' },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const dealerText = await waitFor(() => (/You are the dealer/.test(body()) ? body() : null), 1500);
+        const dealBtn = w.document.querySelector('[data-act="shuffle"]');
+        log(
+          "the dealer's phone is offered the deal",
+          Boolean(dealerText) && Boolean(dealBtn) && /Shuffle and deal/i.test(dealBtn.textContent),
+          dealBtn ? dealBtn.textContent.trim() : 'no deal button'
+        );
+        w.__fire.clear();
+        if (dealBtn) dealBtn.click();
+        const shuffleAsked = sentOf('shuffle');
+        log(
+          "the dealer's press asks the TV to shuffle and deal",
+          shuffleAsked.length === 1 && /shuffling/i.test(body()),
+          shuffleAsked.length + ' shuffle message(s), button now: ' + (w.document.querySelector('[data-act="shuffle"]') || {}).textContent
+        );
+
+        // The same hand on any other phone: it waits, and it has nothing to
+        // press, so nobody can start a deal they do not own.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...dealingPub, dealer: 1, dealerName: 'Bob', dealSeq: 8 },
+          you: { ...assistState.you, needAssistChoice: false, isTurn: false },
+        });
+        const waitDeal = await waitFor(() => (/Waiting for Bob to deal/.test(body()) ? body() : null), 1500);
+        log(
+          'a phone that is not the dealer waits, with no deal button',
+          Boolean(waitDeal) && !w.document.querySelector('[data-act="shuffle"]'),
+          waitDeal ? waitDeal.slice(0, 90) : 'no waiting line'
+        );
 
         // Assist choice: a finished player picks which teammate to back.
         w.__fire.message(0, assistState);

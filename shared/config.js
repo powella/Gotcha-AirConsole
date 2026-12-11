@@ -10,7 +10,9 @@ export const HOME_HOLES = 4;
 // seat's start, so that player's Q lands on it exactly, and no card (K, Q, J)
 // laps a section in one play.
 export const TRACK_LENGTHS = { 4: 64, 6: 96 };
-export const HAND_CYCLE_4P = [6, 6, 5]; // 4 player dealing cadence per dealer
+// The four-player dealing cadence. Every third hand is the five-card one; the
+// dealer stays put for the whole deck, so the cadence repeats within a deal.
+export const HAND_CYCLE_4P = [6, 6, 5];
 export const HAND_SIZE_6P = 6; // 6 player dealing cadence is always 6
 
 export function trackLengthFor(count) {

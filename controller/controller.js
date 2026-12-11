@@ -41,6 +41,11 @@ let notice = null;
 // the lobby, the game state and the full-table notice.
 let stats = null;
 let wasTurn = false;
+// The dealer's phone opens each hand. The flag only stops a double tap from
+// showing the button again; the screen is the one that decides what a press
+// does, and it takes a press from the dealer's seat alone.
+let shuffleSent = false;
+let seenDealSeq = null;
 // The room's mix, mirrored from the screen. Only the master's phone edits it.
 // `track` is the music vibe the screen is crossfaded to.
 let audio = { music: 100, sfx: 100, musicOn: true, track: 'calm' };
@@ -188,6 +193,13 @@ async function connect() {
       notice = null;
       pub = data.pub;
       you = data.you;
+      // Every hand is a new deal: a phone that pressed last time can press
+      // again, and one that missed the state does not keep a stale button.
+      if (pub.dealSeq !== seenDealSeq) {
+        seenDealSeq = pub.dealSeq;
+        shuffleSent = false;
+      }
+      if (!pub.dealing) shuffleSent = false;
       stats = data.you.stats || null;
       // The deadline belongs to this state, so any later tick counts from now.
       turnLeftMs = typeof data.pub.turnLeftMs === 'number' ? data.pub.turnLeftMs : null;
@@ -575,6 +587,7 @@ function renderTurn() {
 
   root.innerHTML =
     topbar(`Hand ${pub.handNumber}`, true) +
+    dealerLine() +
     (you.needAssistChoice ? assistHtml() : '') +
     (you.canToss
       ? `<div class="no-moves">No legal moves available with these cards</div>`
@@ -624,6 +637,7 @@ function renderWaiting() {
   const last = pub.lastPlay;
   root.innerHTML =
     topbar(badge, false) +
+    dealerLine() +
     `<div class="waiting"><b>${escapeHtml(turnPlayer ? turnPlayer.name : 'Someone')}</b> is playing&hellip;` +
     `<br>Hand ${pub.handNumber} &middot; you hold ${handCount} card${handCount === 1 ? '' : 's'}` +
     (last
@@ -646,12 +660,36 @@ function renderPaused() {
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
+// The dealer is on every phone, where the other turn information already sits.
+// The colour is a visible swatch, and the name is always spelled out, so the
+// line never rests on colour alone.
+function dealerLine() {
+  if (!pub || pub.dealer === undefined || pub.dealer === null) return '';
+  const name = pub.dealerName || nameOfSeat(pub.dealer);
+  const mine = pub.dealer === you.seat;
+  return (
+    `<div class="dealer-line"><span class="chip" style="background:${colorOf(pub.dealer)}"></span>` +
+    `Dealer: <b>${escapeHtml(name)}</b>${mine ? ' &middot; you deal' : ''}</div>`
+  );
+}
+
 // The shuffle and deal beat at the head of a hand is visible on the phone too.
+// Only the dealer's phone gets the button: the rest wait, so the table can see
+// who is opening the hand.
 function renderDealing() {
+  const mine = pub.dealer === you.seat;
+  const name = pub.dealerName || nameOfSeat(pub.dealer);
   root.innerHTML =
     topbar('Dealing', false) +
-    `<div class="waiting"><b>Shuffling &amp; dealing&hellip;</b><br>Hand ${pub.handNumber} &middot; ` +
-    `${pub.handSize} cards each</div>` +
+    dealerLine() +
+    `<div class="waiting">` +
+    (mine
+      ? `<b>You are the dealer.</b><br>Shuffle the deck and deal hand ${pub.handNumber}.` +
+        `<button class="primary deal-btn" data-act="shuffle" ${shuffleSent ? 'disabled' : ''}>` +
+        `${shuffleSent ? 'Shuffling\u2026' : 'Shuffle and deal'}</button>`
+      : `<b>Waiting for ${escapeHtml(name)} to deal.</b><br>Hand ${pub.handNumber} &middot; ` +
+        `${pub.handSize} cards each`) +
+    `</div>` +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
@@ -751,6 +789,8 @@ function helpHtml() {
     `<li>75 seconds a turn, with the clock in your top bar: it turns amber and buzzes with ` +
     `10 seconds left, then the table plays the turn for you.</li>` +
     `<li>When every player has played or thrown in, a fresh hand is dealt.</li>` +
+    `<li>The dealer is picked at random for the first game, then the deal passes one seat ` +
+    `clockwise when a new deck is opened. The dealer starts each hand.</li>` +
     `<li>Every seat starts with its first marble already out on its start spot, and three in base.</li>` +
     `</ul>` +
     `<h3>The cards</h3>` +
@@ -1275,6 +1315,16 @@ root.addEventListener('click', (event) => {
   // Any phone at the table can freeze it and any can release it again.
   if (act === 'pause') {
     send({ t: 'pause' });
+    return;
+  }
+
+  // Only the dealer holds the button, and the screen ignores the message from
+  // any other seat, so this check is a courtesy rather than the rule.
+  if (act === 'shuffle') {
+    if (!pub || !pub.dealing || pub.dealer !== you.seat) return;
+    shuffleSent = true;
+    renderHere();
+    send({ t: 'shuffle' });
     return;
   }
 
