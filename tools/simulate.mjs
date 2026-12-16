@@ -99,8 +99,17 @@ function playGame(count, seed) {
 
   if (game.phase !== 'over') throw new Error(`game ${count}p seed ${seed} did not finish`);
 
+  // A winner may carry a partner who left by the mercy rule. A team is done
+  // once every seat on it is finished or out. The game ends when a team is done,
+  // and the only way a team that is not done can win is when every seat of the
+  // other team has gone out.
+  const losers = game.players.filter((p) => p.team !== game.winnerTeam);
   const winners = game.players.filter((p) => p.team === game.winnerTeam);
-  if (!winners.every((p) => p.finished)) throw new Error('winner team has unfinished players');
+  const winnersDone = winners.every((p) => p.finished || p.out);
+  const losersAllOut = losers.every((p) => p.out);
+  if (!winnersDone && !losersAllOut) {
+    throw new Error('the game ended with both teams still in play');
+  }
   // The end-game scoreboard reads the per-player Gotcha counter, so it has to
   // agree with the capture events the table actually saw.
   const counted = game.players.reduce((sum, p) => sum + p.captures, 0);
@@ -111,8 +120,19 @@ function playGame(count, seed) {
     const parked = p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length;
     if (parked === 4 && !p.finished) throw new Error('four home marbles but player is not finished');
     if (p.finished && parked !== 4) throw new Error('finished player without four home marbles');
+    if (p.out && p.marbles.some((m) => m.zone !== 'base')) {
+      throw new Error('a player out by the mercy rule still has marbles on the board');
+    }
+    if (p.out && p.finished) throw new Error('a finished player was sent out by the mercy rule');
+    // A player can still hold a count of 2 when the match ends on that hand:
+    // the mercy exit is only applied when the next hand is dealt.
   }
-  return { stats, handNumber: game.handNumber, winner: game.winnerTeam };
+  return {
+    stats,
+    handNumber: game.handNumber,
+    winner: game.winnerTeam,
+    mercyOuts: game.players.filter((p) => p.out).length,
+  };
 }
 
 const runs = [];
@@ -125,9 +145,12 @@ const totalTurns = runs.reduce((sum, r) => sum + r.stats.turns, 0);
 const totalCaptures = runs.reduce((sum, r) => sum + r.stats.captures, 0);
 const maxHands = Math.max(...runs.map((r) => r.handNumber));
 
+const totalMercy = runs.reduce((sum, r) => sum + r.mercyOuts, 0);
+
 console.log('games played  :', runs.length);
 console.log('turns played  :', totalTurns);
 console.log('captures      :', totalCaptures);
+console.log('mercy exits   :', totalMercy);
 console.log('hands max     :', maxHands);
 console.log('sample        :', JSON.stringify(runs.slice(0, 2).map((r) => ({ count: r.count, stats: r.stats, hands: r.handNumber }))));
 // Seat reclaim after a phone suspend: only a real nickname that points at
@@ -355,4 +378,154 @@ if (seatLabel({ players: [{ name: '' }] }, 2) !== 'Green') {
   throw new Error('an unnamed dealer is not named by colour');
 }
 console.log('dealer        : random first seat, clockwise lap, new deck and new game pass it on');
+
+// ------------------------------------------------------------ the mercy rule
+// No card can move anything: the hand is thrown in, the count is said, and the
+// turn moves on. A player with any legal play must play instead.
+const mercy = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(mercy);
+const stuckSeat = 2;
+const stuckPlayer = mercy.players[stuckSeat];
+for (const m of stuckPlayer.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+mercy.turnSeat = stuckSeat;
+mercy.hands[stuckSeat] = [{ id: 'MQ', rank: 'Q', suit: 'S' }];
+const stuckView = personalView(mercy, stuckSeat);
+if (!stuckView.canToss || stuckView.cards.some((c) => c.options.length > 0)) {
+  throw new Error('the no-move fixture still has a legal play');
+}
+const tossed = tossHand(mercy, stuckSeat);
+if (!tossed.ok) throw new Error('throw-in rejected: ' + tossed.error);
+if (stuckPlayer.throwStreak !== 1 || stuckPlayer.throwIns !== 1) {
+  throw new Error(`throw-in was not counted: streak ${stuckPlayer.throwStreak}, total ${stuckPlayer.throwIns}`);
+}
+if (mercy.turnSeat === stuckSeat) throw new Error('the turn did not move on after a throw-in');
+if (!mercy.log.some((e) => /no legal play - throw in 1 of 2/.test(e.text))) {
+  throw new Error('the throw-in message is missing from the log: ' + mercy.log.slice(-2).map((e) => e.text).join(' / '));
+}
+if (!mercy.lastPlay || !/no legal play - throw in 1 of 2/.test(mercy.lastPlay.text)) {
+  throw new Error('the throw-in message is missing from the table line');
+}
+
+// A player with a legal play cannot throw in, and a card played clears the run.
+const mustPlay = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(mustPlay);
+mustPlay.turnSeat = 0;
+mustPlay.hands[0] = [{ id: 'S5', rank: '5', suit: 'H' }];
+mustPlay.players[0].throwStreak = 1;
+const refused = tossHand(mustPlay, 0);
+if (refused.ok || !/must play/.test(refused.error)) {
+  throw new Error('a player with a legal play was allowed to throw in: ' + JSON.stringify(refused));
+}
+if (mustPlay.players[0].throwStreak !== 1 || mustPlay.players[0].throwIns !== 0) {
+  throw new Error('a refused throw-in changed the throw-in count');
+}
+const mustMove = personalView(mustPlay, 0).cards[0].options.find((o) => o.type === 'step');
+if (!mustMove) throw new Error('the must-play fixture has no legal step');
+const playedCard = playOption(mustPlay, 0, 0, mustMove.key);
+if (!playedCard.ok) throw new Error('the legal play was rejected: ' + playedCard.error);
+if (mustPlay.players[0].throwStreak !== 0) {
+  throw new Error('a legal play did not reset the throw-in count');
+}
+
+// Two throw-ins in a row put the player out on the next hand, whatever the
+// cards are. A dealer who leaves hands the deck on clockwise.
+const mercyGame = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 1 });
+finishDealing(mercyGame);
+const leavingSeat = 1;
+const leaving = mercyGame.players[leavingSeat];
+for (const m of leaving.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+for (let hand = 1; hand <= 2; hand += 1) {
+  if (hand > 1) {
+    dealHand(mercyGame);
+    finishDealing(mercyGame);
+    for (const m of leaving.marbles) {
+      m.zone = 'base';
+      m.p = -1;
+    }
+  }
+  mercyGame.turnSeat = leavingSeat;
+  mercyGame.hands[leavingSeat] = [{ id: `MQ${hand}`, rank: 'Q', suit: 'S' }];
+  const turnToss = tossHand(mercyGame, leavingSeat);
+  if (!turnToss.ok) throw new Error(`throw-in ${hand} rejected: ${turnToss.error}`);
+  if (leaving.throwStreak !== hand) {
+    throw new Error(`throw-in count after hand ${hand} is ${leaving.throwStreak}, not ${hand}`);
+  }
+}
+if (leaving.out) throw new Error('the player left before the next hand was dealt');
+dealHand(mercyGame);
+finishDealing(mercyGame);
+if (!leaving.out) throw new Error('two throw-ins in a row did not put the player out on the next hand');
+if (leaving.mercyEarned !== 1) throw new Error('the mercy exit was not counted');
+if (mercyGame.hands[leavingSeat].length !== 0) throw new Error('a player out by the mercy rule was dealt cards');
+if (leaving.marbles.some((m) => m.zone !== 'base')) throw new Error('an out player still has marbles on the board');
+if (mercyGame.turnSeat === leavingSeat) throw new Error('the turn landed on a player who is out');
+if (mercyGame.dealer === leavingSeat) throw new Error('the dealer who went out kept the deck');
+if (mercyGame.dealer !== 2) throw new Error(`the deal did not pass to the next seat: ${mercyGame.dealer}`);
+if (!mercyGame.log.some((e) => e.text === 'B: out - mercy rule.')) {
+  throw new Error('the mercy exit is missing from the log: ' + mercyGame.log.slice(-3).map((e) => e.text).join(' / '));
+}
+if (!personalView(mercyGame, leavingSeat).out) throw new Error('the out player is not told they are out');
+if (tossHand(mercyGame, leavingSeat).ok) throw new Error('an out player was allowed to throw in');
+
+// The partner carries the team: with seat 0 out, seat 2 brings all four home
+// and the win is announced for the whole team.
+const carry = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(carry);
+const carryT = carry.trackLength;
+const carryOut = carry.players[0];
+carryOut.out = true;
+carryOut.mercyEarned = 1;
+for (const m of carryOut.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+const hero = carry.players[2];
+hero.marbles[0].zone = 'home';
+hero.marbles[0].p = carryT + 1;
+hero.marbles[1].zone = 'home';
+hero.marbles[1].p = carryT + 2;
+hero.marbles[2].zone = 'done';
+hero.marbles[2].p = carryT + 3;
+hero.marbles[3].zone = 'track';
+hero.marbles[3].p = carryT - 1;
+carry.turnSeat = 2;
+carry.hands[2] = [{ id: 'WA', rank: 'A', suit: 'H' }];
+const carried = playOption(carry, 2, 0, `step:${hero.marbles[3].id}:1`);
+if (!carried.ok) throw new Error('the winning move was rejected: ' + carried.error);
+if (!hero.finished) throw new Error('the carrying partner did not finish');
+if (carry.phase !== 'over' || carry.winnerTeam !== 0) {
+  throw new Error(`an out partner stopped the team from winning: phase ${carry.phase}, team ${carry.winnerTeam}`);
+}
+if (!carry.log.some((e) => e.text === 'Red & Green win the game!')) {
+  throw new Error('the win was not announced: ' + carry.log.slice(-2).map((e) => e.text).join(' / '));
+}
+
+// When every seat on a team is out, the other team wins the game.
+const walkover = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(walkover);
+walkover.players[0].throwStreak = 2;
+walkover.players[2].throwStreak = 2;
+dealHand(walkover);
+if (!walkover.players[0].out || !walkover.players[2].out) throw new Error('the walkover seats did not go out');
+if (walkover.phase !== 'over' || walkover.winnerTeam !== 1) {
+  throw new Error(`a team with both seats out did not hand the game to the other team: phase ${walkover.phase}, team ${walkover.winnerTeam}`);
+}
+if (walkover.dealing) throw new Error('a finished game was left holding a deal');
+
+// A new deck skips a seat that has left the game.
+const skipDeck = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(skipDeck);
+skipDeck.players[1].out = true;
+skipDeck.deck = skipDeck.deck.slice(0, 3);
+dealHand(skipDeck);
+if (skipDeck.dealer !== 2) throw new Error(`a new deck did not skip the out seat: ${skipDeck.dealer}`);
+finishDealing(skipDeck);
+
+console.log('mercy rule    : throw-in count, legal play reset, out on the next hand, dealer passes on');
 console.log('OK engine simulation passed');

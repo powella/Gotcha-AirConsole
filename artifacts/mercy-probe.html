@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mercy rule probe</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #05080d;
+      }
+      iframe {
+        display: block;
+        width: 1920px;
+        height: 1080px;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="tv" title="Gotcha screen, a player out by the mercy rule"></iframe>
+    <script>
+      // Drives the real screen and stub phones through real hands until a seat
+      // leaves by the mercy rule, then stops on that board so the OUT sign, the
+      // panel line and the log can be looked at. Nothing here changes the game.
+      const appRoot = new URL('../', location.href).href;
+      const stubUrl = new URL('../tools/harness/stub-airconsole.js', location.href).href;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = (fn, ms = 6000) =>
+        new Promise((resolve) => {
+          const t0 = Date.now();
+          const tick = () => {
+            let v = null;
+            try {
+              v = fn();
+            } catch {
+              v = null;
+            }
+            if (v) return resolve(v);
+            if (Date.now() - t0 > ms) return resolve(null);
+            setTimeout(tick, 40);
+          };
+          tick();
+        });
+
+      (async () => {
+        const frame = document.getElementById('tv');
+        const html = await fetch(new URL('../screen.html', location.href)).then((r) => r.text());
+        const inject =
+          '<base href="' + appRoot + '"><script>window.__reduceMotion = true;<\/script><script src="' +
+          stubUrl +
+          '"><\/script>';
+        frame.srcdoc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
+        await waitFor(() => frame.contentWindow && frame.contentWindow.__fire, 8000);
+        const w = frame.contentWindow;
+        await waitFor(() => w.__ac, 8000);
+        w.__nicknames = { 11: 'Ada', 12: 'Ben', 13: 'Cy', 14: 'Dee' };
+        for (const id of [11, 12, 13, 14]) w.__fire.connect(id);
+        await sleep(400);
+        for (const id of [11, 12, 13, 14]) w.__fire.message(id, { t: 'ready', ready: true });
+
+        const beat = setInterval(() => {
+          for (const id of [11, 12, 13, 14]) w.__fire.message(id, { t: 'ping' });
+        }, 2000);
+
+        let cursor = 0;
+        const latest = new Map();
+        let newest = null;
+        const readNew = () => {
+          const msgs = w.__fire.messages();
+          for (let i = cursor; i < msgs.length; i += 1) {
+            const m = msgs[i];
+            if (m.data && m.data.t === 'state') {
+              latest.set(m.deviceId, m);
+              newest = m;
+            }
+          }
+          cursor = msgs.length;
+        };
+
+        const playSplit = (deviceId, cardIdx) => {
+          const mineOf = () => latest.get(deviceId);
+          w.__fire.message(deviceId, { t: 'select', cardIdx, key: 'split' });
+          readNew();
+          let split = mineOf() && mineOf().data.you.split;
+          for (let step = 0; step < 7 && split && split.remaining > 0; step += 1) {
+            const next = Object.keys(split.canAdd || {}).find((id) => split.canAdd[id]);
+            if (!next) break;
+            w.__fire.message(deviceId, { t: 'alloc', alloc: split.alloc.concat(next) });
+            readNew();
+            const after = mineOf();
+            split = after && after.data.you.split;
+            if (!split || !split.valid) return false;
+          }
+          if (!split || !split.complete) return false;
+          w.__fire.message(deviceId, { t: 'play', cardIdx, key: 'split', alloc: split.alloc });
+          return true;
+        };
+
+        const started = await waitFor(() => {
+          const msgs = w.__fire.messages();
+          for (let i = msgs.length - 1; i >= 0; i -= 1) {
+            const m = msgs[i];
+            if (m.data && m.data.t === 'state' && m.data.pub && m.data.pub.phase === 'playing') return m;
+          }
+          return null;
+        }, 6000);
+        if (!started) {
+          window.__done = true;
+          return;
+        }
+        readNew();
+
+        const devices = new Map();
+        for (const [deviceId, m] of latest) {
+          if (m.data.you && m.data.you.seat !== undefined) devices.set(m.data.you.seat, deviceId);
+        }
+
+        let hands = 0;
+        let lastHand = 0;
+        for (let guard = 0; guard < 60000; guard += 1) {
+          readNew();
+          if (!newest) {
+            await sleep(10);
+            continue;
+          }
+          const pub = newest.data.pub;
+          if (pub.phase === 'over') break;
+          if (pub.dealing) {
+            await sleep(10);
+            continue;
+          }
+          if (pub.handNumber !== lastHand) {
+            lastHand = pub.handNumber;
+            hands += 1;
+          }
+          const outSeats = pub.players.filter((p) => p.out).map((p) => p.name);
+          if (outSeats.length) {
+            // Stop driving and let the board and the panel paint the new state.
+            // No phone is a bot now, so the table sits still for the still.
+            await sleep(700);
+            window.__mercy = {
+              hand: pub.handNumber,
+              out: outSeats,
+              dealer: pub.dealer,
+              turn: pub.turnSeat,
+              log: (newest.data.pub.log || []).slice(-6),
+            };
+            clearInterval(beat);
+            window.__ready = true;
+            window.__done = true;
+            return;
+          }
+          const seat = pub.turnSeat;
+          const deviceId = devices.get(seat);
+          const mine = deviceId === undefined ? null : latest.get(deviceId);
+          if (!mine) {
+            await sleep(10);
+            continue;
+          }
+          if (mine.data.you.needAssistChoice) {
+            const mate = (mine.data.you.teammates || [])[0];
+            w.__fire.message(deviceId, { t: 'assist', target: mate ? mate.seat : seat });
+          } else {
+            let played = false;
+            let splitIdx = null;
+            for (const entry of mine.data.you.cards || []) {
+              const option = (entry.options || []).find((o) => o.type !== 'split' && o.key);
+              if (option) {
+                w.__fire.message(deviceId, { t: 'play', cardIdx: entry.idx, key: option.key });
+                played = true;
+                break;
+              }
+              if (splitIdx === null && (entry.options || []).some((o) => o.key === 'split')) splitIdx = entry.idx;
+            }
+            if (!played && splitIdx !== null) played = playSplit(deviceId, splitIdx);
+            if (!played) w.__fire.message(deviceId, { t: 'toss' });
+          }
+          await sleep(5);
+        }
+        clearInterval(beat);
+        window.__done = true;
+      })();
+    </script>
+  </body>
+</html>

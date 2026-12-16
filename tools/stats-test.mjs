@@ -166,28 +166,44 @@ check('a tampered game result cannot add a phantom win, hand or throw-in', () =>
   assert.equal(recordGame(undefined, 'win', null).wins, 0);
 });
 
-check('the engine counts a trapped throw-in and a mercy Get-Out', () => {
-  const g = createGame(4, ['A', 'B', 'C', 'D']);
+check('the engine counts throw-ins and a mercy exit after two in a row', () => {
+  const g = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+  finishDealing(g);
   const p = g.players[1];
   for (const m of p.marbles) {
     m.zone = 'base';
     m.p = -1;
   }
-  p.stuck = 3;
-  dealHand(g);
-  assert.equal(p.mercy, true);
-  assert.equal(p.mercyEarned, 1);
-
-  // An empty hand has no legal move, so the phone throws it in with every
-  // marble in base: the counter the stats use moves by one.
-  finishDealing(g);
+  // Hand 1: only a Q in hand with every marble in base: nothing legal to play.
   g.turnSeat = 1;
-  g.hands[1] = [];
-  p.mercy = false;
-  const result = tossHand(g, 1);
-  assert.equal(result.ok, true, result.error);
+  g.hands[1] = [{ id: 'XQ', rank: 'Q', suit: 'S' }];
+  const first = tossHand(g, 1);
+  assert.equal(first.ok, true, first.error);
+  assert.equal(p.throwStreak, 1);
   assert.equal(p.throwIns, 1);
-  assert.equal(p.stuck, 1);
+  assert.equal(p.out, false);
+
+  // Hand 2: the same again. The player is out on the hand after it.
+  dealHand(g);
+  finishDealing(g);
+  for (const m of p.marbles) {
+    m.zone = 'base';
+    m.p = -1;
+  }
+  g.turnSeat = 1;
+  g.hands[1] = [{ id: 'YQ', rank: 'Q', suit: 'S' }];
+  const second = tossHand(g, 1);
+  assert.equal(second.ok, true, second.error);
+  assert.equal(p.throwStreak, 2);
+  assert.equal(p.throwIns, 2);
+  assert.equal(p.out, false);
+
+  dealHand(g);
+  finishDealing(g);
+  assert.equal(p.out, true);
+  assert.equal(p.mercyEarned, 1);
+  assert.equal(g.hands[1].length, 0);
+  assert.equal(tossHand(g, 1).ok, false);
 });
 
 // A whole game, played out with legal moves, so the numbers the screen saves

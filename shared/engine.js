@@ -8,6 +8,7 @@ import {
   HAND_CYCLE_4P,
   HOME_HOLES,
   MARBLES,
+  MERCY_THROW_INS,
   trackLengthFor,
   handSizeFor,
   teamOf,
@@ -50,11 +51,26 @@ export function nextDealerSeat(g, from) {
   return (((base + 1) % count) + count) % count;
 }
 
+// The next seat clockwise that is still in the game. A seat that left by the
+// mercy rule is skipped by the deal and by the turn order alike.
+function nextSeatInPlay(g, from) {
+  const count = (g && (g.count || (g.players || []).length)) || 0;
+  if (count <= 0) return null;
+  const base = Number.isFinite(from) ? Math.trunc(from) : g.dealer || 0;
+  for (let step = 1; step <= count; step += 1) {
+    const seat = (((base + step) % count) + count) % count;
+    const player = g.players && g.players[seat];
+    if (player && !player.out) return seat;
+  }
+  return null;
+}
+
 // The one place the dealership moves. A new deck passes it on, and the screen
 // passes it on between games, so the sign, the log line and the turn order can
-// never disagree about who is dealing.
+// never disagree about who is dealing. A seat that has left the game is skipped.
 export function passDealer(g) {
-  g.dealer = nextDealerSeat(g);
+  const next = nextSeatInPlay(g, g.dealer);
+  g.dealer = next === null ? nextDealerSeat(g) : next;
   return g.dealer;
 }
 
@@ -78,10 +94,12 @@ export function createGame(count, names, opts = {}) {
       finished: false,
       assist: null,
       needAssistChoice: false,
-      stuck: 0,
-      mercy: false,
-      // Counters for the saved career numbers, never for the rules: a throw-in
-      // made with every marble still in base, and a mercy Get-Out granted.
+      // The mercy rule: throw-ins in a row, one per hand. A card played in a
+      // hand clears the run; two in a row and the player is out on the next hand.
+      throwStreak: 0,
+      out: false,
+      // Counters for the saved career numbers, never for the rules: every
+      // throw-in made, and every mercy exit earned.
       throwIns: 0,
       mercyEarned: 0,
       // Gotchas this player landed during the match, for the final scoreboard.
@@ -145,12 +163,22 @@ export function createGame(count, names, opts = {}) {
 // ---------------------------------------------------------------- dealing
 
 export function dealHand(g) {
+  if (g.phase === 'over') return;
   // Every hand opens with a shuffle and a deal the whole table can see; the
   // screen clears it once the cards have landed (see finishDealing). A new hand
   // also clears the last play: the previous hand's card is no longer news.
   g.lastPlay = null;
   g.dealing = true;
   g.dealSeq = (g.dealSeq || 0) + 1;
+
+  // The mercy rule is settled before a card is cut: a player who threw in on
+  // two hands in a row is out on this hand, whatever the cards would be.
+  if (applyMercy(g) && g.phase === 'over') {
+    // Nobody is left who can bring a team home: the game is over and there is
+    // no hand to deal.
+    g.dealing = false;
+    return;
+  }
 
   // A deck that cannot cover the next hand is replaced, and the deal passes on
   // clockwise: the player who opens a fresh deck is always the next seat, never
@@ -171,26 +199,108 @@ export function dealHand(g) {
   g.hands = [];
   g.tossed = [];
   for (let seat = 0; seat < g.count; seat += 1) {
-    g.hands.push(g.deck.splice(0, size));
+    // A player who is out gets no cards, and neither does a finished player
+    // with nobody left to back.
+    const player = g.players[seat];
+    const plays =
+      player && !player.out && (!player.finished || player.assist !== null || player.needAssistChoice);
+    g.hands.push(plays ? g.deck.splice(0, size) : []);
     g.tossed.push(false);
   }
 
-  for (const player of g.players) {
-    const inBase = player.marbles.filter((m) => m.zone === 'base').length;
-    if (!player.finished && inBase === MARBLES && player.stuck >= 3) {
-      player.mercy = true;
-      player.mercyEarned += 1;
-      player.stuck = 0;
-      logEvent(g, `${player.name} is granted a mercy Get-Out this hand.`);
-    } else {
-      player.mercy = false;
-    }
-  }
-
   g.turnSeat = (g.dealer + 1) % g.count;
+  const first = nextSeatInPlay(g, g.dealer);
+  if (first !== null) g.turnSeat = first;
   g.selection = {};
   g.splitAlloc = {};
   logEvent(g, `New hand dealt by ${seatLabel(g, g.dealer)}: ${size} cards each.`);
+}
+
+// A team has finished when every seat on it has either brought all four marbles
+// home or left the game by the mercy rule.
+function teamSeatsOf(g, team) {
+  return g.players.filter((p) => p.team === team);
+}
+
+function teamDone(g, team) {
+  return teamSeatsOf(g, team).every((p) => p.finished || p.out);
+}
+
+function teamHomeMarbles(g, team) {
+  return teamSeatsOf(g, team).reduce(
+    (sum, p) => sum + p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length,
+    0
+  );
+}
+
+function teamCaptures(g, team) {
+  return teamSeatsOf(g, team).reduce((sum, p) => sum + p.captures, 0);
+}
+
+// The end of a game. A team is home once every seat on it is finished or out,
+// and it wins when at least one of those seats brought its marbles home. A team
+// whose seats are all out has nobody home, so the other team wins. If both teams
+// finish on the same hand, the team with more marbles home wins, then the one
+// with more Gotchas, then the lower seat.
+function checkGameOver(g) {
+  if (g.phase === 'over') return true;
+  const teams = [...new Set(g.players.map((p) => p.team))];
+  const done = teams.filter((team) => teamDone(g, team));
+  if (!done.length) return false;
+  let winner = null;
+  if (done.length === 1) {
+    const team = done[0];
+    const hasHome = teamSeatsOf(g, team).some((p) => p.finished);
+    const other = teams.find((t) => t !== team);
+    winner = hasHome || other === undefined ? team : other;
+  } else {
+    winner = done
+      .slice()
+      .sort(
+        (a, b) =>
+          teamHomeMarbles(g, b) - teamHomeMarbles(g, a) || teamCaptures(g, b) - teamCaptures(g, a) || a - b
+      )[0];
+  }
+  g.phase = 'over';
+  g.winnerTeam = winner;
+  logEvent(g, `${teamName(winner, g.count)} win the game!`);
+  return true;
+}
+
+// The mercy rule: two throw-ins in a row and the player leaves the game on the
+// next hand, whatever the cards are. Their marbles go back to the bay, their
+// cards are never dealt, and the deal moves on if they held it. Returns true
+// when anyone went out.
+function applyMercy(g) {
+  const leaving = g.players.filter(
+    (player) => !player.finished && !player.out && player.throwStreak >= MERCY_THROW_INS
+  );
+  if (!leaving.length) return false;
+  for (const player of leaving) {
+    player.out = true;
+    player.mercyEarned += 1;
+    player.throwStreak = 0;
+    player.needAssistChoice = false;
+    player.assist = null;
+    for (const marble of player.marbles) {
+      marble.zone = 'base';
+      marble.p = -1;
+    }
+    if (g.hands[player.seat] && g.hands[player.seat].length) {
+      g.discarded += g.hands[player.seat].length;
+      g.hands[player.seat] = [];
+    }
+    logEvent(g, `${player.name}: out - mercy rule.`);
+  }
+  // A dealer who leaves hands the deck to the next seat still in the game.
+  const dealer = g.players[g.dealer];
+  if (dealer && dealer.out) {
+    const next = nextSeatInPlay(g, g.dealer);
+    if (next !== null) g.dealer = next;
+  }
+  rerouteAssists(g);
+  checkGameOver(g);
+  return true;
 }
 
 // The deal is a short table phase, so the screen ends it once the cards have
@@ -224,12 +334,19 @@ function endHand(g) {
 
 export function controlSeatOf(g, seat) {
   const player = g.players[seat];
-  if (!player) return null;
+  if (!player || player.out) return null;
   if (!player.finished) return seat;
-  return player.assist === null || player.assist === undefined ? null : player.assist;
+  const assist = player.assist;
+  if (assist === null || assist === undefined) return null;
+  const target = g.players[assist];
+  return target && !target.out ? assist : null;
 }
 
 function remainingPlayable(g, seat) {
+  const player = g.players[seat];
+  if (!player || player.out) return false;
+  // A finished player plays on only through a partner they can back.
+  if (player.finished && controlSeatOf(g, seat) === null && !player.needAssistChoice) return false;
   const hand = g.hands[seat] || [];
   return hand.length > 0 && !g.tossed[seat];
 }
@@ -247,13 +364,6 @@ export function advanceTurn(g) {
     }
   }
   endHand(g);
-}
-
-function resetTeamBaseStreak(g, controlSeat) {
-  const team = g.players[controlSeat].team;
-  for (const player of g.players) {
-    if (player.team === team) player.stuck = 0;
-  }
 }
 
 function applyPlan(g, ownerSeat, plan) {
@@ -312,10 +422,17 @@ function applySwap(g, ownerSeat, plan) {
 
 function rerouteAssists(g) {
   for (const player of g.players) {
-    if (!player.finished || player.assist === null || player.assist === undefined) continue;
-    const target = g.players[player.assist];
-    if (target && !target.finished) continue;
-    const mates = g.players.filter((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+    if (!player.finished) continue;
+    const hasTarget = player.assist !== null && player.assist !== undefined;
+    if (hasTarget) {
+      const target = g.players[player.assist];
+      if (target && !target.finished && !target.out) continue;
+    } else if (!player.needAssistChoice) {
+      continue;
+    }
+    const mates = g.players.filter(
+      (p) => p.team === player.team && p.seat !== player.seat && !p.finished && !p.out
+    );
     if (mates.length === 1) {
       player.assist = mates[0].seat;
       player.needAssistChoice = false;
@@ -332,7 +449,7 @@ function rerouteAssists(g) {
 
 function finishPlayer(g, player) {
   player.finished = true;
-  player.mercy = false;
+  player.throwStreak = 0;
   player.needAssistChoice = false;
   player.assist = null;
   if (g.hands[player.seat] && g.hands[player.seat].length > 0) {
@@ -343,7 +460,10 @@ function finishPlayer(g, player) {
 
   rerouteAssists(g);
 
-  const mates = g.players.filter((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+  // A partner who is out cannot be backed; the seat plays on alone instead.
+  const mates = g.players.filter(
+    (p) => p.team === player.team && p.seat !== player.seat && !p.finished && !p.out
+  );
   if (mates.length === 1) {
     player.assist = mates[0].seat;
     logEvent(g, `${player.name} silently takes over ${mates[0].name}'s marbles.`);
@@ -351,12 +471,7 @@ function finishPlayer(g, player) {
     player.needAssistChoice = true;
   }
 
-  const teamPlayers = g.players.filter((p) => p.team === player.team);
-  if (teamPlayers.every((p) => p.finished)) {
-    g.phase = 'over';
-    g.winnerTeam = player.team;
-    logEvent(g, `${teamName(player.team, g.count)} win the game!`);
-  }
+  checkGameOver(g);
 }
 
 // Home is the four-hole row itself: a marble is home as soon as it parks in a
@@ -394,6 +509,7 @@ export function playOption(g, seat, cardIdx, key, alloc) {
   const card = hand[cardIdx];
   if (!card) return { ok: false, error: 'That card is not in your hand.' };
   const player = g.players[seat];
+  if (!player || player.out) return { ok: false, error: 'You are out of the game.' };
   if (player.needAssistChoice) return { ok: false, error: 'Pick a partner to assist first.' };
 
   const controlSeat = controlSeatOf(g, seat);
@@ -449,9 +565,9 @@ export function playOption(g, seat, cardIdx, key, alloc) {
   g.discarded += 1;
   g.selection[seat] = null;
   g.splitAlloc[seat] = [];
-  if (player.mercy) player.mercy = false;
+  // A legal play in this hand clears any run of throw-ins for that player.
+  player.throwStreak = 0;
   if (leftBase) {
-    resetTeamBaseStreak(g, controlSeat);
     logEvent(g, `${g.players[controlSeat].name} leaves base.`);
   }
 
@@ -473,6 +589,7 @@ export function tossHand(g, seat) {
   if (g.paused) return { ok: false, error: 'The table is paused.' };
   if (g.turnSeat !== seat) return { ok: false, error: 'It is not your turn.' };
   const player = g.players[seat];
+  if (!player || player.out) return { ok: false, error: 'You are out of the game.' };
   const controlSeat = controlSeatOf(g, seat);
   if (R.hasAnyMove(g, seat, controlSeat)) return { ok: false, error: 'You have a legal move - you must play.' };
 
@@ -482,17 +599,17 @@ export function tossHand(g, seat) {
   g.tossed[seat] = true;
   g.selection[seat] = null;
   g.splitAlloc[seat] = [];
-  const trapped = player.marbles.every((m) => m.zone === 'base');
-  if (trapped) {
-    player.stuck += 1;
-    player.throwIns += 1;
-  } else {
-    player.stuck = 0;
-  }
-  logEvent(g, `${player.name} throws in ${count} card${count === 1 ? '' : 's'}.`);
+  // One throw-in is one step towards the mercy rule. A legal play clears the
+  // run (see playOption), so only consecutive hands count.
+  player.throwStreak = Math.min(MERCY_THROW_INS, player.throwStreak + 1);
+  player.throwIns += 1;
+  const streak = player.throwStreak;
+  const outNext = streak >= MERCY_THROW_INS;
+  logEvent(g, `${player.name}: no legal play - throw in ${streak} of ${MERCY_THROW_INS}.`);
+  if (outNext) logEvent(g, `${player.name} is out on the next hand - mercy rule.`);
   g.lastPlay = {
     seat: player.seat,
-    text: `${player.name} threw in ${count} card${count === 1 ? '' : 's'}`,
+    text: `${player.name}: no legal play - throw in ${streak} of ${MERCY_THROW_INS}${outNext ? ' - out next hand' : ''}`,
   };
   advanceTurn(g);
   return { ok: true };
@@ -500,9 +617,9 @@ export function tossHand(g, seat) {
 
 export function chooseAssist(g, seat, targetSeat) {
   const player = g.players[seat];
-  if (!player || !player.finished) return { ok: false, error: 'Only finished players pick a partner.' };
+  if (!player || player.out || !player.finished) return { ok: false, error: 'Only finished players pick a partner.' };
   const target = g.players[targetSeat];
-  if (!target || target.finished || target.team !== player.team || target.seat === seat) {
+  if (!target || target.finished || target.out || target.team !== player.team || target.seat === seat) {
     return { ok: false, error: 'Pick a teammate who is still playing.' };
   }
   player.assist = targetSeat;
@@ -546,7 +663,7 @@ export function personalView(g, seat) {
           }),
     }));
     const hasMove = cards.some((c) => c.options.length > 0);
-    canToss = !hasMove && !player.needAssistChoice;
+    canToss = !hasMove && !player.needAssistChoice && !player.out;
   }
 
   const selection = g.selection[seat] || null;
@@ -567,7 +684,7 @@ export function personalView(g, seat) {
   }
 
   const teammates = g.players
-    .filter((p) => p.team === player.team && p.seat !== seat && !p.finished)
+    .filter((p) => p.team === player.team && p.seat !== seat && !p.finished && !p.out)
     .map((p) => ({ seat: p.seat, name: p.name }));
 
   return {
@@ -582,7 +699,8 @@ export function personalView(g, seat) {
     hand,
     cards,
     canToss,
-    mercy: player.mercy,
+    out: Boolean(player.out),
+    throwStreak: player.throwStreak,
     assist: player.assist,
     needAssistChoice: Boolean(player.finished && player.needAssistChoice),
     teammates,
@@ -620,6 +738,7 @@ export function publicView(g, opts = {}) {
       color: p.color,
       team: p.team,
       finished: p.finished,
+      out: Boolean(p.out),
       home: p.marbles.filter((m) => m.zone === 'home' || m.zone === 'done').length,
       base: p.marbles.filter((m) => m.zone === 'base').length,
       onTrack: p.marbles.filter((m) => m.zone === 'track').length,

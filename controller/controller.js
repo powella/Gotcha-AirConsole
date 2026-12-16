@@ -3,6 +3,7 @@
 import { drawPreview } from './preview.js';
 import {
   COLOR_NAMES,
+  MERCY_THROW_INS,
   MUSIC_VIBES,
   PLAYER_COLORS,
   colorIndexFor,
@@ -391,7 +392,7 @@ function topbar(badge, isTurn) {
         )}'s marbles`
       : `<span class="me-colour">${colour}</span> marbles &middot; ${escapeHtml(
           teamName(you.team, (pub && pub.count) || 4)
-        )}${you.mercy ? ' &middot; mercy get-out' : ''}`;
+        )}`;
   // The clock is drawn before the badge so the deadline sits next to the name.
   // The bar also says it is carrying one, which is what a narrow screen uses to
   // drop the hand badge rather than squeeze the player's name.
@@ -590,7 +591,7 @@ function renderTurn() {
     dealerLine() +
     (you.needAssistChoice ? assistHtml() : '') +
     (you.canToss
-      ? `<div class="no-moves">No legal moves available with these cards</div>`
+      ? noMovesHtml()
       : `<div class="section-title"><span class="title-dot"></span>Your hand</div>`) +
     // The hand stays on screen when it is locked, so the player can study what
     // they are about to throw away; only the muted styling says "not playable".
@@ -602,6 +603,18 @@ function renderTurn() {
         `<button class="primary" data-act="confirm" ${canConfirm ? '' : 'disabled'}>Confirm</button>`) +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
   paintPreview();
+}
+
+// No card can move: the throw-in is the only play, and the count is said
+// before the hand is thrown so the player knows where it leaves them.
+function noMovesHtml() {
+  const next = Math.min(MERCY_THROW_INS, (Number(you.throwStreak) || 0) + 1);
+  const last = next >= MERCY_THROW_INS;
+  return (
+    `<div class="no-moves"><b>No legal play - throw in ${next} of ${MERCY_THROW_INS}</b>` +
+    (last ? `<br>Throw in again and you are out on the next hand (mercy rule).` : '') +
+    `</div>`
+  );
 }
 
 function assistHtml() {
@@ -657,6 +670,24 @@ function renderPaused() {
     `Any player can resume.</div>` +
     handOnlyHtml('Your hand') +
     `<button class="primary" data-act="pause">Resume the match</button>` +
+    (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
+}
+
+// A player who threw in on two hands in a row has left the game by the mercy
+// rule: the phone says so plainly and stops offering moves.
+function renderOut() {
+  const mates = (pub.players || []).filter(
+    (p) => p.team === you.team && p.seat !== you.seat && !p.out && !p.finished
+  );
+  root.innerHTML =
+    topbar('Out', false) +
+    dealerLine() +
+    `<div class="waiting"><b>Out - mercy rule</b><br>` +
+    `You threw in on two hands in a row with no legal play, so you are out of the game.` +
+    (mates.length
+      ? `<br>Your team plays on: ${escapeHtml(mates.map((p) => p.name).join(', '))}.`
+      : '') +
+    `</div>` +
     (errorText ? `<div class="error">${escapeHtml(errorText)}</div>` : '');
 }
 
@@ -830,11 +861,13 @@ function helpHtml() {
     `</ul>` +
     `<h3>Toss &amp; mercy</h3>` +
     `<ul>` +
-    `<li>No card can move anything? <b>Throw in the whole hand</b> and sit out the rest of that hand.</li>` +
-    `<li>Throw in a hand with all four marbles still in base and it counts as a stuck hand.</li>` +
-    `<li>Three stuck hands earn that player a <b>mercy Get-Out</b>. The mercy belongs to that player ` +
-    `alone, never to the team, and it lasts one hand: in that hand any card works as a Get-Out, ` +
-    `unless the hand already holds an A, K or Joker.</li>` +
+    `<li>No card in your hand can move anything? <b>Throw in the whole hand</b> and sit out the rest ` +
+    `of that hand. If any card has a legal move, you must play it.</li>` +
+    `<li>Each throw-in counts, one per hand. Throw in on two hands in a row and you are out of the ` +
+    `game on the next hand (mercy rule), whatever your cards are. A legal play in a hand clears ` +
+    `your count to zero.</li>` +
+    `<li>Your marbles leave the board when you are out. Your team plays on without you: bring ` +
+    `your own four marbles home to win. The deal passes on if you held the deck.</li>` +
     `</ul>` +
     `<h3>Assists</h3>` +
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
@@ -1045,7 +1078,7 @@ function statsHtml() {
     cell('Streak', n(s.streak)) +
     cell('Best streak', n(s.bestStreak)) +
     cell('Throw-ins', n(s.throwIns)) +
-    cell('Get-Outs', n(s.mercy)) +
+    cell('Mercy outs', n(s.mercy)) +
     `</div></div>`
   );
 }
@@ -1227,6 +1260,10 @@ function render() {
   }
   if (pub.dealing) {
     renderDealing();
+    return;
+  }
+  if (you.out) {
+    renderOut();
     return;
   }
   if (you.needAssistChoice) {

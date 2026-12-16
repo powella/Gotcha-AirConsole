@@ -171,7 +171,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-10 dealer';
+const BUILD = '2026-12-16 mercy';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -2062,10 +2062,13 @@ function showVictory() {
     team === null
       ? 'GAME OVER'
       : `${escapeHtml(teamName(team, count).toUpperCase())} <span class="win-line">WIN THE GAME!</span>`;
+  const mercyWinners = team === null ? [] : game.players.filter((p) => p.team === team && p.out);
   victorySub.textContent =
     team === null
       ? 'The match is over.'
-      : `Every marble on the ${teamName(team, count)} team came home on hand ${game.handNumber}.`;
+      : mercyWinners.length
+        ? `${mercyWinners.map((p) => p.name).join(' & ')} went out under the mercy rule; ${teamName(team, count)} took the game on hand ${game.handNumber}.`
+        : `Every marble on the ${teamName(team, count)} team came home on hand ${game.handNumber}.`;
   victoryWinners.innerHTML = winners.map(winnerCard).join('');
   victoryStats.innerHTML = statRows();
   victorySeries.hidden = series.games === 0;
@@ -2886,8 +2889,11 @@ function drawSeatDecorations(now) {
     const seat = player.seat;
     const color = colorOf(seat);
     const bay = BASE_COLORS[seat % BASE_COLORS.length];
-    const fillAlpha = player.finished ? FINISHED_FILL : 1;
-    const edgeAlpha = player.finished ? FINISHED_EDGE : 1;
+    // A seat that is out by the mercy rule is empty like a finished one, and
+    // stays on the board so the table can still see who left.
+    const gone = player.finished || player.out;
+    const fillAlpha = gone ? FINISHED_FILL : 1;
+    const edgeAlpha = gone ? FINISHED_EDGE : 1;
     const base = board.bases[seat];
     const laneAngle = Math.atan2(base.dir.y, base.dir.x);
     const active = game.turnSeat === seat && game.phase === 'playing';
@@ -3159,6 +3165,34 @@ function drawSeatDecorations(now) {
       ctx.restore();
     }
 
+    // The mercy sign: a player out under the mercy rule is marked in words, not
+    // by dimming alone, so the table can read why the bay is empty.
+    if (player.out) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px Orbitron, "Trebuchet MS", sans-serif';
+      const outW = Math.max(58, ctx.measureText('OUT').width + 18);
+      roundRect(ctx, labelX - outW / 2, labelY + 15, outW, 19, 9.5);
+      ctx.fillStyle = 'rgba(255,93,93,0.24)';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(255,150,150,0.92)';
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('OUT', labelX, labelY + 25);
+      ctx.font = '600 8px Orbitron, "Trebuchet MS", sans-serif';
+      const ruleW = Math.max(74, ctx.measureText('MERCY RULE').width + 14);
+      roundRect(ctx, labelX - ruleW / 2, labelY + 37, ruleW, 15, 7.5);
+      ctx.fillStyle = 'rgba(8,12,18,0.84)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,150,150,0.65)';
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,206,206,0.96)';
+      ctx.fillText('MERCY RULE', labelX, labelY + 45);
+      ctx.restore();
+    }
+
     // Start spot: a hollow launch socket, never a filled disc. It reads as the
     // berth the launch marble sits in at the deal and leaves from on its turn,
     // where a solid pad looked like a second marble on the board.
@@ -3351,7 +3385,7 @@ function drawMarbles(now) {
   const pulse = 0.5 + 0.5 * Math.sin(now / 260);
 
   for (const player of game.players) {
-    const dim = player.finished ? FINISHED_MARBLE : 1;
+    const dim = player.finished || player.out ? FINISHED_MARBLE : 1;
     const color = colorOf(player.seat);
     for (const marble of player.marbles) {
       const pos = visual[marble.id] || positionOf(board, player.seat, marble.idx, marble.zone, marble.p);
@@ -3693,12 +3727,14 @@ function updatePanel() {
   const turn = game.players[game.turnSeat];
   const dealer = game.players[game.dealer];
   const finishedSeats = game.players.filter((p) => p.finished).map((p) => p.name);
+  const outSeats = game.players.filter((p) => p.out).map((p) => p.name);
   panelStatus.innerHTML =
     `<b>Hand ${game.handNumber}</b> &middot; ${game.handSize} cards<br>` +
     `Dealer: <b style="color:${colorOf(game.dealer)}">${escapeHtml(dealer.name)}</b><br>` +
     `Turn: <b style="color:${colorOf(game.turnSeat)}">${escapeHtml(turn.name)}</b><br>` +
     `Deck left: ${game.deck.length}` +
-    (finishedSeats.length ? `<br>Home: ${escapeHtml(finishedSeats.join(', '))}` : '');
+    (finishedSeats.length ? `<br>Home: ${escapeHtml(finishedSeats.join(', '))}` : '') +
+    (outSeats.length ? `<br>Out - mercy rule: ${escapeHtml(outSeats.join(', '))}` : '');
 
   panelPlayers.innerHTML = game.players
     .map((player) => {
@@ -3706,10 +3742,11 @@ function updatePanel() {
       const dots = Array.from({ length: 4 }, (_, i) => `<span class="dot ${i < home ? 'on' : ''}"></span>`).join('');
       const assist = player.assist !== null ? ` &rarr; ${escapeHtml(game.players[player.assist].name)}` : '';
       return (
-        `<div class="player ${game.turnSeat === player.seat ? 'active' : ''} ${player.finished ? 'done' : ''}">` +
+        `<div class="player ${game.turnSeat === player.seat ? 'active' : ''} ${player.finished || player.out ? 'done' : ''}">` +
         `<span class="chip" style="background:${colorOf(player.seat)}"></span>` +
         `<span class="name">${escapeHtml(player.name)}${assist}</span>` +
         (game.dealer === player.seat ? '<span class="tag">dealer</span>' : '') +
+        (player.out ? '<span class="tag">out</span>' : '') +
         (isBot(player.seat) && !demoMode ? '<span class="tag">bot</span>' : '') +
         `<span class="dots">${dots}</span></div>`
       );
@@ -3774,7 +3811,9 @@ function settleBotAssists() {
     if (!rec.bot) continue;
     const player = game.players[rec.seat];
     if (!player || !player.finished || !player.needAssistChoice) continue;
-    const mate = game.players.find((p) => p.team === player.team && p.seat !== player.seat && !p.finished);
+    const mate = game.players.find(
+      (p) => p.team === player.team && p.seat !== player.seat && !p.finished && !p.out
+    );
     if (mate) chooseAssist(game, rec.seat, mate.seat);
   }
 }

@@ -14,6 +14,9 @@ export const TRACK_LENGTHS = { 4: 64, 6: 96 };
 // dealer stays put for the whole deck, so the cadence repeats within a deal.
 export const HAND_CYCLE_4P = [6, 6, 5];
 export const HAND_SIZE_6P = 6; // 6 player dealing cadence is always 6
+// The mercy rule: this many throw-ins in a row (one per hand) and the player is
+// out of the game on the next hand, whatever the cards are.
+export const MERCY_THROW_INS = 2;
 
 export function trackLengthFor(count) {
   return TRACK_LENGTHS[count] || TRACK_LENGTHS[4];

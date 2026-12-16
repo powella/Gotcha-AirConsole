@@ -296,12 +296,9 @@ export function optionsForCard(g, seat, cardIdx, ctx) {
   const owner = g.players[ownerSeat];
   const kind = kindOf(card);
   const opts = [];
-  const hand = g.hands[seat] || [];
-  const handHasGetOut = hand.some((c) => isGetOutKind(kindOf(c)));
-  const mercyAvailable = Boolean(player.mercy) && !handHasGetOut;
   const hasBaseMarble = owner.marbles.some((m) => m.zone === 'base');
 
-  if (isGetOutKind(kind) || mercyAvailable) {
+  if (isGetOutKind(kind)) {
     const exit = planExit(g, ownerSeat);
     if (exit) {
       const marble = owner.marbles.find((m) => m.id === exit.marbleId);

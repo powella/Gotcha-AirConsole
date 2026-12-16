@@ -1617,6 +1617,83 @@
             : 'no last play on the phone'
         );
 
+        // The mercy rule on the phone: the throw-in count is named before the
+        // hand is thrown, and the throw-in message is on every phone after it.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: {
+            ...assistState.pub,
+            turnSeat: 1,
+            lastPlay: { seat: 2, text: 'Cy: no legal play - throw in 1 of 2' },
+          },
+          you: { ...assistState.you, needAssistChoice: false, finished: false, isTurn: false },
+        });
+        const tossMsg = await waitFor(() => {
+          const el = w.document.querySelector('.last-play');
+          return el && /no legal play - throw in 1 of 2/.test(el.textContent) ? el.textContent : null;
+        }, 1500);
+        log(
+          'a waiting phone shows the throw-in message with its count',
+          Boolean(tossMsg),
+          tossMsg ? tossMsg.replace(/\s+/g, ' ').trim() : 'no throw-in message on the phone'
+        );
+
+        // The phone whose turn it is with no legal play sees the count before
+        // the throw, and the warning when that throw puts them out next hand.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 0, lastPlay: null },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            finished: false,
+            isTurn: true,
+            controlSeat: 0,
+            controlName: null,
+            throwStreak: 1,
+            out: false,
+            hand: [{ id: 'QH', rank: 'Q', suit: 'H' }],
+            cards: [{ idx: 0, card: { id: 'QH', rank: 'Q', suit: 'H' }, options: [] }],
+            canToss: true,
+          },
+        });
+        const noMoveText = await waitFor(() => {
+          const el = w.document.querySelector('.no-moves');
+          return el && /No legal play - throw in 2 of 2/.test(el.textContent) ? el.textContent : null;
+        }, 1500);
+        log(
+          'a phone with no legal play is told the throw-in count before it throws',
+          Boolean(noMoveText) &&
+            /out on the next hand/.test(noMoveText) &&
+            Boolean(w.document.querySelector('[data-act="toss"]')),
+          noMoveText
+            ? noMoveText.replace(/\s+/g, ' ').trim()
+            : 'no throw-in count on the turn screen'
+        );
+
+        // Out by the mercy rule: the phone says so plainly and offers nothing.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 1, lastPlay: null },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            isTurn: false,
+            out: true,
+            finished: false,
+            canToss: false,
+            hand: [],
+            cards: [],
+            throwStreak: 0,
+          },
+        });
+        const outText = await waitFor(() => (/Out - mercy rule/.test(body()) ? body() : null), 1500);
+        log(
+          'a player out by the mercy rule sees it on the phone and gets no moves',
+          Boolean(outText) && !w.document.querySelector('[data-act="toss"], [data-act="confirm"], .hand'),
+          outText ? outText.slice(0, 110) : 'no out message on the phone'
+        );
+
         // Haptics: the same two patterns the capture feedback uses.
         const vibes = () => w.__fire.messages().filter((m) => m.kind === 'vibrate').map((m) => m.pattern);
 
@@ -2628,6 +2705,128 @@
         );
       }
 
+      // The mercy rule: throw-ins in a row, the exit, and who is told what.
+      async function mercyTests() {
+        heading('Mercy rule (shared/engine.js)');
+        const engine = await import(app('shared/engine.js'));
+
+        const g = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0 });
+        engine.finishDealing(g);
+        const p = g.players[2];
+        for (const m of p.marbles) {
+          m.zone = 'base';
+          m.p = -1;
+        }
+        g.turnSeat = 2;
+        g.hands[2] = [{ id: 'Q1', rank: 'Q', suit: 'S' }];
+        const view = engine.personalView(g, 2);
+        const first = engine.tossHand(g, 2);
+        const firstLine = g.lastPlay ? g.lastPlay.text : 'none';
+        log(
+          'a player with no legal play throws in and the turn moves on',
+          view.canToss &&
+            first.ok &&
+            p.throwStreak === 1 &&
+            g.turnSeat === 3 &&
+            g.log.some((e) => /no legal play - throw in 1 of 2/.test(e.text)) &&
+            /no legal play - throw in 1 of 2/.test(firstLine),
+          'canToss ' + view.canToss + ', streak ' + p.throwStreak + ', next turn seat ' + (g.turnSeat + 1) + ', line: ' + firstLine
+        );
+
+        const play = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0 });
+        engine.finishDealing(play);
+        play.turnSeat = 0;
+        play.hands[0] = [{ id: 'S5', rank: '5', suit: 'H' }];
+        play.players[0].throwStreak = 1;
+        const refused = engine.tossHand(play, 0);
+        const countAfterRefusal = play.players[0].throwStreak;
+        const option = engine.personalView(play, 0).cards[0].options.find((o) => o.type === 'step');
+        const moved = option ? engine.playOption(play, 0, 0, option.key) : { ok: false, error: 'no step option' };
+        log(
+          'a player with a legal play must play, and playing clears the count',
+          refused.ok === false &&
+            /must play/.test(refused.error || '') &&
+            countAfterRefusal === 1 &&
+            moved.ok &&
+            play.players[0].throwStreak === 0,
+          'toss refused: ' + (refused.error || 'no') + '; count after refusal ' + countAfterRefusal +
+            ', after the card: streak ' + play.players[0].throwStreak
+        );
+
+        // The dealer is the one who throws in twice, so the deal has to move on.
+        const out = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 1 });
+        engine.finishDealing(out);
+        const leaver = out.players[1];
+        for (let hand = 1; hand <= 2; hand += 1) {
+          if (hand > 1) {
+            engine.dealHand(out);
+            engine.finishDealing(out);
+          }
+          for (const m of leaver.marbles) {
+            m.zone = 'base';
+            m.p = -1;
+          }
+          out.turnSeat = 1;
+          out.hands[1] = [{ id: 'Q' + hand, rank: 'Q', suit: 'S' }];
+          engine.tossHand(out, 1);
+        }
+        engine.dealHand(out);
+        engine.finishDealing(out);
+        const outLine = out.log.find((e) => e.text === 'Ben: out - mercy rule.');
+        log(
+          'two throw-ins in a row put the player out on the next hand, and the deal passes on',
+          leaver.out &&
+            leaver.mercyEarned === 1 &&
+            out.hands[1].length === 0 &&
+            out.dealer === 2 &&
+            out.turnSeat !== 1 &&
+            Boolean(outLine),
+          'out ' + leaver.out + ', dealer seat ' + (out.dealer + 1) + ', hands ' + out.hands.map((h) => h.length).join('/') +
+            ', line: ' + (outLine ? outLine.text : 'none')
+        );
+
+        // A partner carries a team whose other seat is out; when both seats of
+        // a team are out, the other team wins.
+        const carry = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0 });
+        engine.finishDealing(carry);
+        const T = carry.trackLength;
+        const away = carry.players[0];
+        away.out = true;
+        for (const m of away.marbles) {
+          m.zone = 'base';
+          m.p = -1;
+        }
+        const hero = carry.players[2];
+        hero.marbles[0].zone = 'home';
+        hero.marbles[0].p = T + 1;
+        hero.marbles[1].zone = 'home';
+        hero.marbles[1].p = T + 2;
+        hero.marbles[2].zone = 'done';
+        hero.marbles[2].p = T + 3;
+        hero.marbles[3].zone = 'track';
+        hero.marbles[3].p = T - 1;
+        carry.turnSeat = 2;
+        carry.hands[2] = [{ id: 'WA', rank: 'A', suit: 'H' }];
+        const win = engine.playOption(carry, 2, 0, `step:${hero.marbles[3].id}:1`);
+        const walk = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0 });
+        engine.finishDealing(walk);
+        walk.players[0].throwStreak = 2;
+        walk.players[2].throwStreak = 2;
+        engine.dealHand(walk);
+        log(
+          'the game still ends and names a winner when a seat is out',
+          win.ok &&
+            carry.phase === 'over' &&
+            carry.winnerTeam === 0 &&
+            carry.log.some((e) => e.text === 'Red & Green win the game!') &&
+            walk.phase === 'over' &&
+            walk.winnerTeam === 1 &&
+            !walk.dealing,
+          'carried: phase ' + carry.phase + ', team ' + ((carry.winnerTeam || 0) + 1) +
+            '; walkover: phase ' + walk.phase + ', team ' + ((walk.winnerTeam || 0) + 1)
+        );
+      }
+
       (async () => {
         try {
           await screenTests();
@@ -2658,6 +2857,11 @@
           await botTests();
         } catch (e) {
           log('bot tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await mercyTests();
+        } catch (e) {
+          log('mercy tests ran', false, String(e && e.message ? e.message : e));
         }
         const failed = report.filter((r) => !r.pass).length;
         heading(failed === 0 ? 'All ' + report.length + ' checks passed.' : failed + ' of ' + report.length + ' checks failed.');
