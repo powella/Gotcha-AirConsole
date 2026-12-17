@@ -17,6 +17,7 @@ import {
   controlSeatOf,
 } from '../shared/engine.js';
 import { findSplitAlloc } from '../shared/rules.js';
+import { teamCountFor } from '../shared/config.js';
 
 let passed = 0;
 
@@ -206,15 +207,46 @@ check('the engine counts throw-ins and a mercy exit after two in a row', () => {
   assert.equal(tossHand(g, 1).ok, false);
 });
 
+check('a throw-in after playing a card in the same hand does not count for mercy', () => {
+  const g = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+  finishDealing(g);
+  const p = g.players[0];
+  const T = g.trackLength;
+  for (const m of p.marbles) {
+    m.zone = 'base';
+    m.p = -1;
+  }
+  p.marbles[0].zone = 'track';
+  p.marbles[0].p = T - 2;
+  p.throwStreak = 1;
+  g.turnSeat = 0;
+  g.hands[0] = [
+    { id: 'S5', rank: '5', suit: 'S' },
+    { id: 'SQ', rank: 'Q', suit: 'S' },
+  ];
+  const option = personalView(g, 0).cards[0].options.find((o) => o.type === 'step');
+  assert.ok(option, 'the fixture has no legal first card');
+  const played = playOption(g, 0, 0, option.key);
+  assert.equal(played.ok, true, played.error);
+  assert.equal(p.throwStreak, 0);
+  assert.equal(p.playedThisHand, true);
+  g.turnSeat = 0;
+  const rest = personalView(g, 0);
+  assert.equal(rest.canToss, true);
+  const tossed = tossHand(g, 0);
+  assert.equal(tossed.ok, true, tossed.error);
+  assert.equal(p.throwStreak, 0);
+});
+
 // A whole game, played out with legal moves, so the numbers the screen saves
 // come from a real end screen and not from a hand-built object.
-function playOut(count) {
+function playOut(count, teamSetup) {
   let s = 987654321;
   const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
-  const game = createGame(count, Array.from({ length: count }, (_, i) => `P${i + 1}`));
+  const game = createGame(count, Array.from({ length: count }, (_, i) => `P${i + 1}`), { teamSetup });
   for (let guard = 0; guard < 40000 && game.phase !== 'over'; guard += 1) {
     if (game.dealing) finishDealing(game);
     const seat = game.turnSeat;
@@ -272,6 +304,21 @@ check('a finished game gives each seat its own result, and two records stay apar
   assert.equal(resultForGame(game, 99), null);
   assert.equal(resultForGame(null, 0), null);
   assert.equal(resultForGame({}, 0), null);
+});
+
+check('six-player games give three teams of two their own results', () => {
+  const game = playOut(6, '3x2');
+  assert.equal(game.phase, 'over');
+  assert.equal(game.teamCount, 3);
+  const teams = new Set(game.players.map((p) => p.team));
+  assert.equal(teams.size, 3);
+  assert.equal(teamCountFor(6, '3x2'), 3);
+  const winner = game.players.find((p) => p.team === game.winnerTeam);
+  const winners = game.players.filter((p) => p.team === game.winnerTeam);
+  const loser = game.players.find((p) => p.team !== game.winnerTeam);
+  assert.equal(winners.length, 2);
+  assert.equal(resultForGame(game, winner.seat).won, true);
+  assert.equal(resultForGame(game, loser.seat).won, false);
 });
 
 console.log(`stats-test: ${passed} checks passed`);

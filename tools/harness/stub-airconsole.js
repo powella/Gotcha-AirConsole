@@ -14,8 +14,15 @@
       this.onDisconnect = null;
       this.onMessage = null;
       this.onReady = null;
+      this.onMasterControllerChange = null;
+      this.listeners = {};
       this.sent = [];
       this.pictureRequests = [];
+      // The controllers that have loaded the game, in arrival order. The real
+      // SDK reports the master controller from this list (premium devices
+      // first), and lets a newer SDK move the master with a change event.
+      this.controllers = [];
+      this.masterOverride = undefined;
       // Round boundaries signalled by the screen, oldest first.
       this.rounds = [];
       window.__ac = this;
@@ -60,7 +67,18 @@
     }
 
     getMasterControllerDeviceId() {
-      return null;
+      if (this.masterOverride !== undefined) return this.masterOverride;
+      return this.controllers.length ? this.controllers[0] : undefined;
+    }
+
+    // Event-style SDKs only: the callback is onMasterControllerChange.
+    addEventListener(type, fn) {
+      if (!this.listeners[type]) this.listeners[type] = [];
+      if (typeof fn === 'function') this.listeners[type].push(fn);
+    }
+
+    on(type, fn) {
+      this.addEventListener(type, fn);
     }
 
     vibrate(pattern) {
@@ -71,6 +89,7 @@
   }
 
   StubAirConsole.SCREEN = 0;
+  StubAirConsole.MASTER_CONTROLLER_CHANGE = 'MASTER_CONTROLLER_CHANGE';
   window.AirConsole = StubAirConsole;
 
   // The screen schedules turns from the animation-frame timestamp, so shifting
@@ -86,10 +105,27 @@
 
   window.__fire = {
     connect(deviceId) {
-      if (window.__ac && window.__ac.onConnect) window.__ac.onConnect(deviceId);
+      const ac = window.__ac;
+      if (ac && !ac.controllers.includes(deviceId)) ac.controllers.push(deviceId);
+      if (ac && ac.onConnect) ac.onConnect(deviceId);
     },
     disconnect(deviceId) {
-      if (window.__ac && window.__ac.onDisconnect) window.__ac.onDisconnect(deviceId);
+      const ac = window.__ac;
+      if (ac) {
+        ac.controllers = ac.controllers.filter((id) => id !== deviceId);
+        if (ac.masterOverride === deviceId) ac.masterOverride = undefined;
+      }
+      if (ac && ac.onDisconnect) ac.onDisconnect(deviceId);
+    },
+    // AirConsole's own master change: move the master to this device and report
+    // it through the callback and the MASTER_CONTROLLER_CHANGE event.
+    masterChange(deviceId) {
+      const ac = window.__ac;
+      if (!ac) return;
+      ac.masterOverride = deviceId;
+      if (typeof ac.onMasterControllerChange === 'function') ac.onMasterControllerChange(deviceId);
+      const event = (window.AirConsole && window.AirConsole.MASTER_CONTROLLER_CHANGE) || 'MASTER_CONTROLLER_CHANGE';
+      for (const fn of ac.listeners[event] || []) fn(deviceId);
     },
     message(deviceId, data) {
       if (window.__ac && window.__ac.onMessage) window.__ac.onMessage(deviceId, data);

@@ -106,14 +106,20 @@
           '"><script>window.__reduceMotion = true;<\/script><script src="' +
           STUB_URL +
           '"><\/script>';
-        const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + inject);
+        // A fresh token proves the iframe is showing the new document: an iframe
+        // that is mounted again still briefly exposes the old window's globals.
+        const mountToken = 'm' + Math.random().toString(36).slice(2);
+        const tokenInject =
+          '<script>window.__mountToken = "' + mountToken + '";<\/script>';
+        const doc = html.replace(/<head([^>]*)>/i, '<head$1>' + tokenInject + inject);
         if (doc === html) throw new Error(page + ' has no <head> to inject the stub into');
         iframe.srcdoc = doc;
-        const installed = await waitFor(() => iframe.contentWindow && iframe.contentWindow.__fire, 6000);
+        const fresh = () => iframe.contentWindow && iframe.contentWindow.__mountToken === mountToken;
+        const installed = await waitFor(() => (fresh() && iframe.contentWindow.__fire ? true : null), 6000);
         if (!installed) throw new Error('the stub never installed for ' + page);
         // The page boots asynchronously: its SDK instance only exists once the
         // game script has run, and devices must arrive after that.
-        const booted = await waitFor(() => iframe.contentWindow.__ac, 6000);
+        const booted = await waitFor(() => (fresh() && iframe.contentWindow.__ac ? true : null), 6000);
         if (!booted) throw new Error('the game never created an AirConsole instance for ' + page);
       }
 
@@ -230,17 +236,38 @@
           started ? `${outAtStart} out, ${based} in base` : 'no board'
         );
 
-        // Device 11 connected first, so its phone is the master. The room's
-        // volume is that phone's to set and nobody else's.
+        // The table's master is the phone AirConsole names as its master
+        // controller (the stub reports the first connected controller, as the
+        // real SDK does), and the room's volume is that phone's alone.
         const masterOf = (id) => {
           const s = lastState(w, id);
           return Boolean(s && s.data.you && s.data.you.isMaster);
         };
         log(
-          'the first phone to arrive is the master',
-          masterOf(11) && !masterOf(12),
-          'device 11 master: ' + masterOf(11) + ', device 12 master: ' + masterOf(12)
+          'the phone AirConsole names as master is the table master',
+          masterOf(11) && !masterOf(12) && w.__ac.getMasterControllerDeviceId() === 11,
+          'AirConsole master: ' + w.__ac.getMasterControllerDeviceId() +
+            ', device 11 master: ' + masterOf(11) + ', device 12 master: ' + masterOf(12)
         );
+
+        // AirConsole changes its master controller: the host controls move with
+        // it, and the old master's controls are refused.
+        w.__fire.masterChange(12);
+        const handedOver = await waitFor(() => (masterOf(12) && !masterOf(11) ? true : null), 2000);
+        w.__fire.message(11, { t: 'track', track: 'cool' });
+        await sleep(250);
+        const oldMix = lastState(w, 12);
+        const oldTrack = oldMix && oldMix.data.you && oldMix.data.you.audio ? oldMix.data.you.audio.track : null;
+        log(
+          'an AirConsole master controller change hands over the host controls',
+          Boolean(handedOver) && oldTrack === 'calm',
+          handedOver
+            ? 'device 12 master: ' + masterOf(12) + ', device 11 master: ' + masterOf(11) +
+              ', old master track refused: ' + (oldTrack === 'calm')
+            : 'device 12 never became master: ' + masterOf(12)
+        );
+        w.__fire.masterChange(11);
+        await waitFor(() => (masterOf(11) && !masterOf(12) ? true : null), 2000);
 
         w.__fire.message(11, { t: 'audio', music: 30, sfx: 70, musicOn: false });
         const mixed = await waitFor(() => {
@@ -699,10 +726,12 @@
           await waitFor(() => (/Mia/.test(playerList()) ? true : null), 2000);
 
           // Nobody has tapped Ready. Mia's phone suspends and stops beating.
-          const dropped = await waitFor(() => (/Master: Noah/.test(status()) ? status() : null), 16000);
+          // AirConsole still names her as master until it reports a change, so
+          // the lobby drops her from the table but does not pick a new master.
+          const dropped = await waitFor(() => (/2 of 4 players/.test(status()) ? status() : null), 16000);
           log(
             'a master that goes quiet drops out of the lobby',
-            Boolean(dropped) && /2 of 4 players/.test(dropped) && /Mia offline/i.test(playerList()),
+            Boolean(dropped) && /Mia\b[^|]*offline/i.test(playerList()) && /Master: Mia/.test(dropped),
             (dropped || status()) + ' | ' + playerList()
           );
           const quietLine = await waitFor(
@@ -1671,6 +1700,38 @@
             : 'no throw-in count on the turn screen'
         );
 
+        // A throw-in after playing a card does not count for mercy, and the
+        // phone says so instead of showing a count.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 0, lastPlay: null },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            finished: false,
+            isTurn: true,
+            controlSeat: 0,
+            controlName: null,
+            throwStreak: 0,
+            playedThisHand: true,
+            out: false,
+            hand: [{ id: 'QH', rank: 'Q', suit: 'H' }],
+            cards: [{ idx: 0, card: { id: 'QH', rank: 'Q', suit: 'H' }, options: [] }],
+            canToss: true,
+          },
+        });
+        const noCountText = await waitFor(() => {
+          const el = w.document.querySelector('.no-moves');
+          return el && /does not count towards the mercy rule/.test(el.textContent) ? el.textContent : null;
+        }, 1500);
+        log(
+          'a throw-in after playing a card is shown as not counting for mercy',
+          Boolean(noCountText) &&
+            /No legal play - throw in/.test(noCountText) &&
+            !/of 2/.test(noCountText),
+          noCountText ? noCountText.replace(/\s+/g, ' ').trim() : 'no throw-in message on the turn screen'
+        );
+
         // Out by the mercy rule: the phone says so plainly and offers nothing.
         w.__fire.message(0, {
           t: 'state',
@@ -1878,6 +1939,80 @@
             colourSent.data.color === 3 &&
             taken.length === 0,
           'sent ' + JSON.stringify((colourSent && colourSent.data) || null) + ', taps on blue sent ' + taken.length
+        );
+
+        // Six-player team setup: the host phone gets the two choices, and the
+        // other phones are told to wait for the host to pick.
+        const lobbySix = (overrides) => ({
+          t: 'lobby',
+          lobby: {
+            mode: 'auto',
+            boardSize: 6,
+            teamSetup: null,
+            bots: 0,
+            humans: [
+              { seat: 0, name: 'Alice', ready: false, master: true },
+              { seat: 1, name: 'Bob', ready: false, master: false },
+              { seat: 2, name: 'Cy', ready: false, master: false },
+              { seat: 3, name: 'Dee', ready: false, master: false },
+              { seat: 4, name: 'Eve', ready: false, master: false },
+              { seat: 5, name: 'Fay', ready: false, master: false },
+            ],
+          },
+          you: {
+            seat: 0,
+            name: 'Alice',
+            isMaster: true,
+            ready: false,
+            series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+          },
+          ...overrides,
+        });
+        w.__fire.message(0, lobbySix());
+        const teamButtons = await waitFor(() => {
+          const buttons = [...w.document.querySelectorAll('[data-act="teams"]')];
+          return buttons.length === 2 ? buttons : null;
+        }, 1500);
+        w.__fire.clear();
+        const teamChoice = teamButtons && teamButtons.find((b) => b.getAttribute('data-setup') === '3x2');
+        if (teamChoice) teamChoice.click();
+        const teamsSent = await waitFor(() => sentOf('teams').slice(-1)[0], 1000);
+        log(
+          'the host phone offers 3 v 3 and three teams of 2, and picking sends the choice',
+          Boolean(teamButtons) &&
+            teamButtons.some((b) => b.getAttribute('data-setup') === '3v3') &&
+            teamButtons.some((b) => b.getAttribute('data-setup') === '3x2') &&
+            Boolean(teamsSent) &&
+            teamsSent.data.setup === '3x2',
+          teamButtons
+            ? teamButtons.map((b) => b.textContent.trim().replace(/\s+/g, ' ')).join(' | ') +
+              ' — sent ' +
+              JSON.stringify(teamsSent ? teamsSent.data : null)
+            : 'no team buttons'
+        );
+        w.__fire.message(
+          0,
+          lobbySix({
+            you: {
+              seat: 1,
+              name: 'Bob',
+              isMaster: false,
+              ready: false,
+              series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+            },
+          })
+        );
+        const hostWait = await waitFor(
+          () => (/Waiting for the host to pick teams/.test(w.document.body.innerText) ? true : null),
+          1500
+        );
+        log(
+          'other phones wait for the host to pick teams and get no team choice',
+          Boolean(hostWait) && w.document.querySelectorAll('[data-act="teams"]').length === 0,
+          'copy: ' +
+            (w.document.querySelector('.waiting')
+              ? w.document.querySelector('.waiting').innerText.trim()
+              : 'none')
         );
 
         // A phone with no seat: it either has a colour to pick or it is told the
@@ -2827,6 +2962,142 @@
         );
       }
 
+      // Six-player teams: the host picks 3 v 3 or three teams of two, the
+      // other phones wait, and an AirConsole master change moves the host
+      // controls to the new master phone.
+      async function teamSetupTests() {
+        heading('Six-player teams and the master host (screen.html)');
+        const tv = document.getElementById('tv');
+        const latestLobby = (win) => {
+          const all = win.__fire.messages();
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            if (all[i].data && all[i].data.t === 'lobby') return all[i].data.lobby;
+          }
+          return null;
+        };
+        const lobbyFor = (win, id) => {
+          const all = win.__fire.messages();
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            const m = all[i];
+            if (m.data && m.data.t === 'lobby' && m.deviceId === id) return m.data;
+          }
+          return null;
+        };
+
+        // 1. Six phones, the host moves to another phone, then 3 v 3 starts.
+        await mount(tv, 'screen.html');
+        const w = tv.contentWindow;
+        const ids = [41, 42, 43, 44, 45, 46];
+        w.__nicknames = { 41: 'Ana', 42: 'Ben', 43: 'Cy', 44: 'Dee', 45: 'Eve', 46: 'Fay' };
+        for (const id of ids) w.__fire.connect(id);
+        const six = await waitFor(() => {
+          const l = latestLobby(w);
+          return l && l.boardSize === 6 && l.humans.length === 6 ? l : null;
+        }, 3000);
+        const hostBefore = lobbyFor(w, 41);
+        const otherBefore = lobbyFor(w, 42);
+        log(
+          'six phones open a six-player lobby that waits for the host team choice',
+          Boolean(six) &&
+            six.teamSetup === null &&
+            Boolean(hostBefore) &&
+            hostBefore.you.isMaster &&
+            Boolean(otherBefore) &&
+            !otherBefore.you.isMaster,
+          six
+            ? 'board ' + six.boardSize + ', teamSetup ' + six.teamSetup +
+              ', device 41 master: ' + (hostBefore && hostBefore.you.isMaster) +
+              ', device 42 master: ' + (otherBefore && otherBefore.you.isMaster)
+            : 'no six-player lobby'
+        );
+
+        w.__fire.masterChange(42);
+        const moved = await waitFor(() => {
+          const a = lobbyFor(w, 41);
+          const b = lobbyFor(w, 42);
+          return a && b && !a.you.isMaster && b.you.isMaster ? true : null;
+        }, 2000);
+        const aAfter = lobbyFor(w, 41);
+        const bAfter = lobbyFor(w, 42);
+        log(
+          'a master controller change in the lobby hands the host controls to the new master',
+          Boolean(moved),
+          'device 41 master: ' + (aAfter && aAfter.you.isMaster) +
+            ', device 42 master: ' + (bAfter && bAfter.you.isMaster)
+        );
+
+        for (const id of ids) w.__fire.message(id, { t: 'ready', ready: true });
+        await sleep(400);
+        const heldSix = lastState(w);
+        log(
+          'a six-player table waits for the host to pick teams before it starts',
+          (!heldSix || heldSix.data.pub.phase !== 'playing') &&
+            latestLobby(w) &&
+            latestLobby(w).teamSetup === null,
+          heldSix ? 'phase ' + heldSix.data.pub.phase : 'no state yet'
+        );
+
+        w.__fire.clear();
+        w.__fire.message(41, { t: 'teams', setup: '3x2' });
+        await sleep(300);
+        const strayPick = lastState(w);
+        log(
+          'only the master phone can pick the teams',
+          !strayPick || strayPick.data.pub.phase !== 'playing',
+          strayPick ? 'phase after a non-master pick: ' + strayPick.data.pub.phase : 'no state'
+        );
+
+        w.__fire.message(42, { t: 'teams', setup: '3v3' });
+        const threeThree = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.count === 6 ? s : null;
+        }, 3000);
+        const teams33 = threeThree ? threeThree.data.pub.players.map((p) => p.team).join('') : '';
+        log(
+          'the host picks 3 v 3 and the match starts',
+          Boolean(threeThree) &&
+            threeThree.data.pub.teamSetup === '3v3' &&
+            threeThree.data.pub.teamCount === 2 &&
+            teams33 === '010101',
+          threeThree
+            ? 'teams ' + teams33 + ', setup ' + threeThree.data.pub.teamSetup +
+              ', team count ' + threeThree.data.pub.teamCount
+            : 'no match'
+        );
+
+        // 2. A fresh six-player lobby where the other phones are ready first:
+        // the host's pick starts the match at once as three teams of two.
+        await mount(tv, 'screen.html');
+        const w2 = tv.contentWindow;
+        const ids2 = [51, 52, 53, 54, 55, 56];
+        w2.__nicknames = { 51: 'Gus', 52: 'Hal', 53: 'Ivy', 54: 'Jon', 55: 'Kim', 56: 'Lou' };
+        for (const id of ids2) w2.__fire.connect(id);
+        const six2 = await waitFor(() => {
+          const l = latestLobby(w2);
+          return l && l.boardSize === 6 && l.humans.length === 6 ? l : null;
+        }, 3000);
+        for (const id of ids2.slice(1)) w2.__fire.message(id, { t: 'ready', ready: true });
+        await sleep(300);
+        w2.__fire.message(51, { t: 'teams', setup: '3x2' });
+        const threePairs = await waitFor(() => {
+          const s = lastState(w2);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.count === 6 ? s : null;
+        }, 3000);
+        const teams32 = threePairs ? threePairs.data.pub.players.map((p) => p.team).join('') : '';
+        log(
+          'the host picks three teams of 2 and the match starts once they pick',
+          Boolean(six2) &&
+            Boolean(threePairs) &&
+            threePairs.data.pub.teamSetup === '3x2' &&
+            threePairs.data.pub.teamCount === 3 &&
+            teams32 === '012012',
+          threePairs
+            ? 'teams ' + teams32 + ', setup ' + threePairs.data.pub.teamSetup +
+              ', team count ' + threePairs.data.pub.teamCount
+            : 'no match: lobby ' + (six2 ? 'ready' : 'not open')
+        );
+      }
+
       (async () => {
         try {
           await screenTests();
@@ -2862,6 +3133,11 @@
           await mercyTests();
         } catch (e) {
           log('mercy tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await teamSetupTests();
+        } catch (e) {
+          log('team setup tests ran', false, String(e && e.message ? e.message : e));
         }
         const failed = report.filter((r) => !r.pass).length;
         heading(failed === 0 ? 'All ' + report.length + ' checks passed.' : failed + ' of ' + report.length + ' checks failed.');

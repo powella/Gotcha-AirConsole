@@ -19,6 +19,7 @@ import {
 } from '../shared/engine.js';
 import { findSplitAlloc, hasAnyMove, planForward } from '../shared/rules.js';
 import { restorableSeat } from '../shared/seats.js';
+import { teamName, teamSeats, teamOf, teamCountFor } from '../shared/config.js';
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -28,11 +29,34 @@ function rng(seed) {
   };
 }
 
-function playGame(count, seed) {
+function playGame(count, seed, teamSetup) {
   const rand = rng(seed);
   const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
-  const game = createGame(count, names);
+  const game = createGame(count, names, { teamSetup });
   const stats = { turns: 0, tosses: 0, hands: 0, exits: 0, captures: 0, swaps: 0, splits: 0 };
+  // The chosen team setup has to shape the seats exactly as requested.
+  if (count === 6) {
+    if (teamSetup === '3x2') {
+      if (game.teamCount !== 3 || game.teamSetup !== '3x2') {
+        throw new Error(`six-player 3x2 game opened as ${game.teamSetup} with ${game.teamCount} teams`);
+      }
+      for (const player of game.players) {
+        if (player.team !== player.seat % 3) throw new Error(`seat ${player.seat} has team ${player.team} in 3x2`);
+      }
+      for (let team = 0; team < 3; team += 1) {
+        if (teamSeats(team, 6, '3x2').join(',') !== `${team},${team + 3}`) {
+          throw new Error(`3x2 team ${team} seats are wrong: ${teamSeats(team, 6, '3x2').join(',')}`);
+        }
+      }
+    } else {
+      if (game.teamCount !== 2 || game.teamSetup !== '3v3') {
+        throw new Error(`six-player 3v3 game opened as ${game.teamSetup} with ${game.teamCount} teams`);
+      }
+      for (const player of game.players) {
+        if (player.team !== player.seat % 2) throw new Error(`seat ${player.seat} has team ${player.team} in 3v3`);
+      }
+    }
+  }
   let lastHand = game.handNumber;
 
   for (let guard = 0; guard < 40000; guard += 1) {
@@ -138,7 +162,8 @@ function playGame(count, seed) {
 const runs = [];
 for (let seed = 1; seed <= 12; seed += 1) {
   runs.push({ count: 4, seed, ...playGame(4, seed) });
-  runs.push({ count: 6, seed, ...playGame(6, seed * 7 + 3) });
+  runs.push({ count: 6, teamSetup: '3v3', seed, ...playGame(6, seed * 7 + 3, '3v3') });
+  runs.push({ count: 6, teamSetup: '3x2', seed, ...playGame(6, seed * 7 + 3, '3x2') });
 }
 
 const totalTurns = runs.reduce((sum, r) => sum + r.stats.turns, 0);
@@ -527,5 +552,145 @@ dealHand(skipDeck);
 if (skipDeck.dealer !== 2) throw new Error(`a new deck did not skip the out seat: ${skipDeck.dealer}`);
 finishDealing(skipDeck);
 
+// A throw-in after playing a card in the same hand does not count for mercy.
+// Seat 5 sits two holes from home with a 5 and a Q: the 5 brings the marble
+// home, then the Q cannot move and the hand is thrown in.
+const afterPlay = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(afterPlay);
+const AP = afterPlay.trackLength;
+const apSeat = 0;
+const apPlayer = afterPlay.players[apSeat];
+for (const m of apPlayer.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+apPlayer.marbles[0].zone = 'track';
+apPlayer.marbles[0].p = AP - 2;
+apPlayer.throwStreak = 1;
+afterPlay.turnSeat = apSeat;
+afterPlay.hands[apSeat] = [
+  { id: 'AP5', rank: '5', suit: 'S' },
+  { id: 'APQ', rank: 'Q', suit: 'S' },
+];
+const apView = personalView(afterPlay, apSeat);
+const apOption = apView.cards[0].options.find((o) => o.type === 'step');
+if (!apOption) throw new Error('the played-then-stuck fixture has no legal first card');
+const apPlay = playOption(afterPlay, apSeat, 0, apOption.key);
+if (!apPlay.ok) throw new Error('the first card was rejected: ' + apPlay.error);
+if (apPlayer.throwStreak !== 0) throw new Error('playing a card did not reset the throw-in count');
+// Bring the turn back to the same seat for the throw-in of the remaining card.
+afterPlay.turnSeat = apSeat;
+const apRest = personalView(afterPlay, apSeat);
+if (!apRest.canToss || !apRest.playedThisHand) {
+  throw new Error('the played-then-stuck fixture is not ready to throw in');
+}
+const apToss = tossHand(afterPlay, apSeat);
+if (!apToss.ok) throw new Error('the throw-in after a played card was rejected: ' + apToss.error);
+if (apPlayer.throwStreak !== 0) {
+  throw new Error(`a throw-in after a played card changed the count to ${apPlayer.throwStreak}`);
+}
+if (!afterPlay.log.some((e) => /throw in \(played this hand, no mercy count\)/.test(e.text))) {
+  throw new Error('the no-mercy throw-in is not explained in the log');
+}
+
+// A played hand clears the run, so a throw-in on the next hand counts as the
+// first of two, not the second.
+const apNext = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(apNext);
+const np = apNext.players[0];
+for (const m of np.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+np.marbles[0].zone = 'track';
+np.marbles[0].p = apNext.trackLength - 2;
+apNext.turnSeat = 0;
+apNext.hands[0] = [
+  { id: 'NP5', rank: '5', suit: 'S' },
+  { id: 'NPQ', rank: 'Q', suit: 'S' },
+];
+const npOpt = personalView(apNext, 0).cards[0].options.find((o) => o.type === 'step');
+if (!npOpt || !playOption(apNext, 0, 0, npOpt.key).ok) throw new Error('next-hand fixture play failed');
+dealHand(apNext);
+finishDealing(apNext);
+for (const m of np.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+apNext.turnSeat = 0;
+apNext.hands[0] = [{ id: 'NPQ2', rank: 'Q', suit: 'S' }];
+if (!tossHand(apNext, 0).ok) throw new Error('next-hand fixture toss failed');
+if (np.throwStreak !== 1) {
+  throw new Error(`a throw-in on the hand after a played hand counted as ${np.throwStreak}`);
+}
+dealHand(apNext);
+finishDealing(apNext);
+if (np.out) throw new Error('one throw-in after a played hand led to a mercy exit');
+
 console.log('mercy rule    : throw-in count, legal play reset, out on the next hand, dealer passes on');
+console.log('mercy count   : a throw-in after playing a card does not count');
+
+// Six-player team setups: 3 v 3 and three teams of two. A three-team game ends
+// when one team brings all its marbles home, and a team that is all out does
+// not end the game while two teams can still play.
+const threeSetup = createGame(6, ['A', 'B', 'C', 'D', 'E', 'F'], { dealer: 0, teamSetup: '3x2' });
+finishDealing(threeSetup);
+const TD = threeSetup.trackLength;
+for (const s of [0, 3]) {
+  const player = threeSetup.players[s];
+  player.marbles[0].zone = 'home';
+  player.marbles[0].p = TD + 1;
+  player.marbles[1].zone = 'home';
+  player.marbles[1].p = TD + 2;
+  player.marbles[2].zone = 'done';
+  player.marbles[2].p = TD + 3;
+  player.marbles[3].zone = 'track';
+  player.marbles[3].p = TD - 1;
+  threeSetup.turnSeat = s;
+  threeSetup.hands[s] = [{ id: `TW${s}`, rank: 'A', suit: 'H' }];
+  const res = playOption(threeSetup, s, 0, `step:s${s}m3:1`);
+  if (!res.ok) throw new Error(`three-team winning move for seat ${s} was rejected: ${res.error}`);
+  if (s === 0 && threeSetup.phase === 'over') throw new Error('one finished seat ended the three-team game');
+}
+if (threeSetup.phase !== 'over' || threeSetup.winnerTeam !== 0) {
+  throw new Error(`three-team game did not end for team 0: phase ${threeSetup.phase}, team ${threeSetup.winnerTeam}`);
+}
+if (!threeSetup.log.some((e) => e.text === 'Red & Yellow win the game!')) {
+  throw new Error('the three-team win is not named by its colours: ' + threeSetup.log.slice(-2).map((e) => e.text).join(' / '));
+}
+if (teamName(0, 6, '3x2') !== 'Red & Yellow' || teamName(1, 6, '3x2') !== 'Blue & Purple' || teamName(2, 6, '3x2') !== 'Green & Orange') {
+  throw new Error('the three-team names are wrong');
+}
+if (teamOf(4, 6, '3x2') !== 1 || teamCountFor(6, '3x2') !== 3 || teamCountFor(6, '3v3') !== 2 || teamCountFor(4, null) !== 2) {
+  throw new Error('the team setup helpers are wrong');
+}
+
+// One team all out leaves the other two playing; a second team all out hands
+// the game to the last team standing.
+const threeOut = createGame(6, ['A', 'B', 'C', 'D', 'E', 'F'], { dealer: 0, teamSetup: '3x2' });
+finishDealing(threeOut);
+threeOut.players[0].throwStreak = 2;
+threeOut.players[3].throwStreak = 2;
+dealHand(threeOut);
+finishDealing(threeOut);
+if (threeOut.phase !== 'playing' || !threeOut.players[0].out || !threeOut.players[3].out) {
+  throw new Error('one team all out ended the three-team game');
+}
+threeOut.players[1].throwStreak = 2;
+threeOut.players[4].throwStreak = 2;
+dealHand(threeOut);
+if (threeOut.phase !== 'over' || threeOut.winnerTeam !== 2) {
+  throw new Error(`two teams out did not leave the third team as winner: phase ${threeOut.phase}, team ${threeOut.winnerTeam}`);
+}
+
+// If every seat on every team is out, the game still ends and picks the team
+// that completed first, never a marble count.
+const allOut = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0 });
+finishDealing(allOut);
+for (const player of allOut.players) player.throwStreak = 2;
+dealHand(allOut);
+if (allOut.phase !== 'over' || allOut.winnerTeam !== 0) {
+  throw new Error(`an all-out table did not end: phase ${allOut.phase}, team ${allOut.winnerTeam}`);
+}
+console.log('team setups   : 3v3 and three teams of two, walkovers and the all-out fallback passed');
 console.log('OK engine simulation passed');

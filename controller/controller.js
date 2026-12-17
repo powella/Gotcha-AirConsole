@@ -391,7 +391,7 @@ function topbar(badge, isTurn) {
           you.controlName || ''
         )}'s marbles`
       : `<span class="me-colour">${colour}</span> marbles &middot; ${escapeHtml(
-          teamName(you.team, (pub && pub.count) || 4)
+          teamName(you.team, (pub && pub.count) || 4, pub && pub.teamSetup)
         )}`;
   // The clock is drawn before the badge so the deadline sits next to the name.
   // The bar also says it is carrying one, which is what a narrow screen uses to
@@ -606,13 +606,20 @@ function renderTurn() {
 }
 
 // No card can move: the throw-in is the only play, and the count is said
-// before the hand is thrown so the player knows where it leaves them.
+// before the hand is thrown so the player knows where it leaves them. A hand
+// where a card was already played is thrown in but does not count for mercy.
 function noMovesHtml() {
+  if (you.playedThisHand) {
+    return (
+      `<div class="no-moves"><b>No legal play - throw in</b>` +
+      `<br>You already played a card this hand, so this does not count towards the mercy rule.</div>`
+    );
+  }
   const next = Math.min(MERCY_THROW_INS, (Number(you.throwStreak) || 0) + 1);
   const last = next >= MERCY_THROW_INS;
   return (
     `<div class="no-moves"><b>No legal play - throw in ${next} of ${MERCY_THROW_INS}</b>` +
-    (last ? `<br>Throw in again and you are out on the next hand (mercy rule).` : '') +
+    (last ? `<br>This throw-in puts you out on the next hand (mercy rule).` : '') +
     `</div>`
   );
 }
@@ -802,9 +809,13 @@ function helpHtml() {
     `and be the first team with every marble Home: eight at a four-player table, twelve at six.</p>` +
     `<h3>Before you start</h3>` +
     `<ul>` +
-    `<li>The first player in is the <b>master</b> and picks the board on their phone: auto-detect ` +
-    `(a four-player table for 1 to 4 players, a six-player table for 5 or 6), a fixed four-player ` +
-    `table (1 to 4 players) or a fixed six-player table (1 to 6). Empty seats are played by bots.</li>` +
+    `<li>AirConsole names the <b>master</b> phone (its master controller). On that phone the host ` +
+    `picks the board: auto-detect (a four-player table for 1 to 4 players, a six-player table for ` +
+    `5 or 6), a fixed four-player table (1 to 4 players) or a fixed six-player table (1 to 6). ` +
+    `Empty seats are played by bots.</li>` +
+    `<li>At a six-player table the host also picks the teams before the match starts: ` +
+    `<b>3 v 3</b> (two teams of three) or <b>three teams of 2</b>. The other phones wait for the host ` +
+    `to pick, and the match starts as soon as they do.</li>` +
     `<li>Tap a colour and you sit at that colour. A colour is a seat, so your pick never moves anyone ` +
     `else's marbles.</li>` +
     `<li><b>Swap</b> hands your colour to the player who asked for it, then you pick again &mdash; or ` +
@@ -863,18 +874,21 @@ function helpHtml() {
     `<ul>` +
     `<li>No card in your hand can move anything? <b>Throw in the whole hand</b> and sit out the rest ` +
     `of that hand. If any card has a legal move, you must play it.</li>` +
-    `<li>Each throw-in counts, one per hand. Throw in on two hands in a row and you are out of the ` +
-    `game on the next hand (mercy rule), whatever your cards are. A legal play in a hand clears ` +
-    `your count to zero.</li>` +
+    `<li>A throw-in counts only when you play no card at all in that hand. Throw in on two hands ` +
+    `in a row and you are out of the game on the next hand (mercy rule), whatever your cards are. ` +
+    `Playing a card clears your count to zero, and a throw-in after you have played a card in the ` +
+    `same hand does not count.</li>` +
     `<li>Your marbles leave the board when you are out. Your team plays on without you: bring ` +
     `your own four marbles home to win. The deal passes on if you held the deck.</li>` +
     `</ul>` +
     `<h3>Assists</h3>` +
     `<p class="help-line">With all four of your marbles home, pick your partner to <b>back</b> for the rest of ` +
-    `the match. Your team is home once every seat on it has finished: two at a four-player table, ` +
-    `three at six. Then every player votes on a rematch, and the first team to win three matches ` +
-    `takes the series. The win is flashed on the TV before the result card appears, and the ` +
-    `master can send the TV back to the final board to look at it.</p>` +
+    `the match, and your team can still win when the partner brings all of their marbles home. ` +
+    `The winner is the first team to get all of its marbles home; the team size comes from the ` +
+    `host's choice at six players (two teams of three, or three teams of two). Then every player ` +
+    `votes on a rematch, and the first team to win three matches takes the series. The win is ` +
+    `flashed on the TV before the result card appears, and the master can send the TV back to the ` +
+    `final board to look at it.</p>` +
     `<h3>Bots</h3>` +
     `<p class="help-line">Empty seats are played by bots, and each one has its own temper: some play it ` +
     `balanced, some guard their marbles, some hunt <b>Gotchas</b>. None of them will send their own ` +
@@ -1123,13 +1137,34 @@ function renderLobby() {
     }).join('') +
     '</div>';
 
+  const teamPicked = lobby.teamSetup === '3v3' || lobby.teamSetup === '3x2';
+  const teamButton = (setup, title, sub) =>
+    `<button class="lobby-opt ${lobby.teamSetup === setup ? 'on' : ''}" data-act="teams" data-setup="${setup}">` +
+    `<span class="t">${title}</span><span class="s">${sub}</span></button>`;
+  // Only the host phone chooses the teams, and only on a six-player board.
+  const teamPicker =
+    board === 6
+      ? `<div class="section-title">Team setup${teamPicked ? ' &middot; picked' : ''}</div>` +
+        `<div class="lobby-options">` +
+        teamButton('3v3', '3 v 3', 'Two teams of three &middot; Red, Green &amp; Purple vs Blue, Yellow &amp; Orange') +
+        teamButton('3x2', 'Three teams of 2', 'Red &amp; Yellow, Blue &amp; Purple, Green &amp; Orange') +
+        `</div>` +
+        (teamPicked
+          ? ''
+          : `<div class="lobby-foot">Pick the teams and the match starts once everyone is ready.</div>`)
+      : '';
   const setup = you.isMaster
     ? `<div class="section-title">Board size</div><div class="lobby-options">` +
       modeButton('auto', 'Auto-Detect Board', '4-player board for 1-4 players &middot; 6-player for 5+') +
       modeButton('four', '4-Player Board', 'Always 4 players &middot; extra players wait for the next match') +
       modeButton('six', '6-Player Board', 'Always 6 players, empty seats filled by bots') +
-      `</div>`
-    : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`;
+      `</div>` +
+      teamPicker
+    : board === 6 && !teamPicked
+      ? `<div class="waiting"><b>Waiting for the host to pick teams</b></div>`
+      : board === 6
+        ? `<div class="waiting"><b>Teams are set.</b><br>Tap Ready and the match starts once everyone is ready.</div>`
+        : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`;
 
   const rows = humans
     .map(
@@ -1210,10 +1245,10 @@ function renderOver() {
     `<div class="over ${won ? 'won' : ''}">` +
     `<div class="over-tools">${soundButton()}</div>` +
     `<div class="over-kicker">${won ? 'Victory' : 'Game over'}</div>` +
-    `<h2>${won ? 'YOUR TEAM WINS!' : team === null ? 'GAME OVER' : `${escapeHtml(teamName(team, pub.count).toUpperCase())} WIN`}</h2>` +
+    `<h2>${won ? 'YOUR TEAM WINS!' : team === null ? 'GAME OVER' : `${escapeHtml(teamName(team, pub.count, pub.teamSetup).toUpperCase())} WIN`}</h2>` +
     `<div class="over-place">You finished <b>${ordinal(place.index)}</b> of ${place.total}` +
-    ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count)}"></span>` +
-    `${escapeHtml(teamName(you.team, pub.count))}</div>` +
+    ` &middot; <span class="team-swatch" style="background:${teamGradient(you.team, pub.count, pub.teamSetup)}"></span>` +
+    `${escapeHtml(teamName(you.team, pub.count, pub.teamSetup))}</div>` +
     seriesLine() +
     statsHtml() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
@@ -1369,6 +1404,17 @@ root.addEventListener('click', (event) => {
     lobby.mode = target.getAttribute('data-mode') === 'six' ? 'six' : 'auto';
     render();
     send({ t: 'mode', mode: lobby.mode });
+    return;
+  }
+
+  // The host picks the teams on a six-player table; picking also counts as the
+  // host being ready, so the match starts as soon as everyone else is ready.
+  if (act === 'teams' && lobby) {
+    const setup = target.getAttribute('data-setup') === '3x2' ? '3x2' : '3v3';
+    lobby.teamSetup = setup;
+    you.ready = true;
+    render();
+    send({ t: 'teams', setup });
     return;
   }
 

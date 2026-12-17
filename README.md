@@ -39,9 +39,11 @@ about whose turn it was.
 
 ## Before the first card
 
-- The first player in is the master and picks the board from their phone: **auto-detect**
-  (four players up to four, six from five), a fixed **4-player** board, or a fixed
-  **6-player** board. Empty seats are played by bots.
+- AirConsole's master controller phone is the master and picks the board from its phone:
+  **auto-detect** (four players up to four, six from five), a fixed **4-player** board, or a
+  fixed **6-player** board. Empty seats are played by bots. On a six-player table the master
+  also picks the teams before the match starts: **3 v 3** (two teams of three) or **three
+teams of 2** (seat N paired with seat N + 3). The other phones wait for the host to pick.
 - Players pick a colour in the lobby, and a colour is a seat: picking red puts you in the red
   place on the board and never repaints anyone else.
 - **Swap** hands your colour to the player who asked for it and sends you back to choosing;
@@ -78,7 +80,7 @@ with Confirm beneath both — three chevrons appear at the bottom edge; a tap ta
 player down to the next step, and they fade out at the bottom. Picking a card, a move or
 a swap target keeps the page where it was instead of throwing it back to the top.
 
-The master's phone — the master being the first non-bot player at the table — carries the room's sound:
+The master's phone — the phone AirConsole's `getMasterControllerDeviceId()` names — carries the room's sound:
 music and effects levels, a switch that turns the music off, and the **music vibe**. Four beds are built
 from oscillators rather than files, so nothing is downloaded or licensed: **Calm** (soft and ambient),
 **Energetic** (synthwave), **Caffeine** (fast chiptune) and **Cool** (swung liquid funk). Each one has a

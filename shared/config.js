@@ -27,8 +27,22 @@ export function handSizeFor(count, cycle) {
   return HAND_CYCLE_4P[((cycle % HAND_CYCLE_4P.length) + HAND_CYCLE_4P.length) % HAND_CYCLE_4P.length];
 }
 
-// Partners sit opposite each other: even seats vs odd seats.
-export function teamOf(seat) {
+// Six-player tables pick a team setup before the match: two teams of three
+// (3v3) or three teams of two (3x2). Four- and two-player tables keep the
+// two-team setup they always had.
+export function normalizeTeamSetup(count, setup) {
+  if (count !== 6) return null;
+  return setup === '3x2' ? '3x2' : '3v3';
+}
+
+export function teamCountFor(count, setup) {
+  return count === 6 && setup === '3x2' ? 3 : 2;
+}
+
+// Partners sit opposite each other: even seats vs odd seats in a two-team
+// game, and seat N pairs with seat N + 3 in a three-team game.
+export function teamOf(seat, count = 4, setup = null) {
+  if (count === 6 && setup === '3x2') return seat % 3;
   return seat % 2;
 }
 
@@ -52,8 +66,10 @@ export function colorFor(seat) {
 }
 
 // The seats on a team, in seat order, so a four-player team reads red/green and
-// a six-player one red/green/purple.
-export function teamSeats(team, count) {
+// a six-player one red/green/purple. In the three-team setup seat 0 pairs with
+// seat 3, seat 1 with seat 4, seat 2 with seat 5.
+export function teamSeats(team, count, setup = null) {
+  if (count === 6 && setup === '3x2') return [team, team + 3];
   const size = count === 6 ? 6 : 4;
   const seats = [];
   for (let seat = team; seat < size; seat += 2) seats.push(seat);
@@ -62,23 +78,24 @@ export function teamSeats(team, count) {
 
 // The colours a team plays, in seat order. A seat's colour is the seat itself,
 // because the lobby hands out positions: pick red and you stand in red.
-export function teamColors(team, count) {
-  return teamSeats(team, count).map((seat) => PLAYER_COLORS[seat]);
+export function teamColors(team, count, setup = null) {
+  return teamSeats(team, count, setup).map((seat) => PLAYER_COLORS[seat]);
 }
 
 // "Red & Green", or "Red, Green & Purple" at a six-player table, named after
 // the colours those seats play.
-export function teamName(team, count) {
-  if (team !== 0 && team !== 1) return 'No team';
-  const names = teamSeats(team, count).map((seat) => COLOR_NAMES[seat]);
-  if (names.length <= 1) return names[0];
+export function teamName(team, count, setup = null) {
+  if (!Number.isInteger(team) || team < 0) return 'No team';
+  const names = teamSeats(team, count, setup).map((seat) => COLOR_NAMES[seat]);
+  if (names.length === 0) return 'No team';
+  if (names.length === 1) return names[0];
   return `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
 }
 
 // The team's identity as a CSS gradient: the partners' colours run into each
 // other, so a pair is visible as both seats rather than one averaged shade.
-export function teamGradient(team, count, angle = '100deg') {
-  return `linear-gradient(${angle}, ${teamColors(team, count).join(', ')})`;
+export function teamGradient(team, count, setup = null, angle = '100deg') {
+  return `linear-gradient(${angle}, ${teamColors(team, count, setup).join(', ')})`;
 }
 
 // The music beds the master can choose between. The screen owns how each one
