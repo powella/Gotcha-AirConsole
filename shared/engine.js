@@ -148,6 +148,9 @@ export function createGame(count, names, opts = {}) {
     // The dealer is a seat, and it is part of the saved game state like the
     // turn: the TV sign, the phone button and the log all read this one value.
     dealer: firstDealer,
+    // House rules: the host can turn the mercy rule off for the original rules.
+    // The setting is fixed for the whole match and carried on the state.
+    mercyRule: opts.mercyRule !== false,
     handCycle: 0,
     handNumber: 0,
     handSize: 6,
@@ -170,6 +173,7 @@ export function createGame(count, names, opts = {}) {
 
   logEvent(g, 'Each seat opens with one marble already on its start spot.');
   logEvent(g, `${seatLabel(g, g.dealer)} is the dealer.`);
+  if (!g.mercyRule) logEvent(g, 'House rules: mercy rule is off.');
   dealHand(g);
   return g;
 }
@@ -293,8 +297,10 @@ function checkGameOver(g) {
 // The mercy rule: two throw-ins in a row and the player leaves the game on the
 // next hand, whatever the cards are. Their marbles go back to the bay, their
 // cards are never dealt, and the deal moves on if they held it. Returns true
-// when anyone went out.
+// when anyone went out. House rules can turn the mercy rule off: nobody then
+// leaves the game, however many hands they throw in.
 function applyMercy(g) {
+  if (!g.mercyRule) return false;
   const leaving = g.players.filter(
     (player) => !player.finished && !player.out && player.throwStreak >= MERCY_THROW_INS
   );
@@ -631,8 +637,15 @@ export function tossHand(g, seat) {
   // One throw-in counts per hand, and only when the player played no card at
   // all in that hand. A card played earlier this hand already cleared the run
   // and marks the hand as played, so this throw-in does not count for mercy.
+  // With the mercy rule off (house rules), no throw-in counts at all.
   player.throwIns += 1;
-  if (player.playedThisHand) {
+  if (!g.mercyRule) {
+    logEvent(g, `${player.name}: no legal play - throw in.`);
+    g.lastPlay = {
+      seat: player.seat,
+      text: `${player.name}: no legal play - throw in`,
+    };
+  } else if (player.playedThisHand) {
     logEvent(g, `${player.name}: no legal play - throw in (played this hand, no mercy count).`);
     g.lastPlay = {
       seat: player.seat,
@@ -732,6 +745,7 @@ export function personalView(g, seat) {
     team: player.team,
     teamSetup: g.teamSetup,
     teamCount: g.teamCount,
+    mercyRule: g.mercyRule,
     finished: player.finished,
     isTurn,
     controlSeat,
@@ -762,6 +776,8 @@ export function publicView(g, opts = {}) {
     count: g.count,
     teamSetup: g.teamSetup,
     teamCount: g.teamCount,
+    // The house rule in force for this match: false means the mercy rule is off.
+    mercyRule: g.mercyRule,
     turnSeat: g.turnSeat,
     dealer: g.dealer,
     // The dealer's name and colour travel with every state, so the TV and every

@@ -609,6 +609,12 @@ function renderTurn() {
 // before the hand is thrown so the player knows where it leaves them. A hand
 // where a card was already played is thrown in but does not count for mercy.
 function noMovesHtml() {
+  if (pub && pub.mercyRule === false) {
+    return (
+      `<div class="no-moves"><b>No legal play - throw in</b>` +
+      `<br>The mercy rule is off (house rules), so throw-ins do not count.</div>`
+    );
+  }
   if (you.playedThisHand) {
     return (
       `<div class="no-moves"><b>No legal play - throw in</b>` +
@@ -673,6 +679,7 @@ function renderWaiting() {
 function renderPaused() {
   root.innerHTML =
     topbar('Paused', false) +
+    (pub.mercyRule === false ? `<div class="dealer-line">House rules &middot; mercy rule off</div>` : '') +
     `<div class="paused-banner"><b>Table paused</b><br>Clocks, bots and hands are on hold. ` +
     `Any player can resume.</div>` +
     handOnlyHtml('Your hand') +
@@ -705,9 +712,10 @@ function dealerLine() {
   if (!pub || pub.dealer === undefined || pub.dealer === null) return '';
   const name = pub.dealerName || nameOfSeat(pub.dealer);
   const mine = pub.dealer === you.seat;
+  const house = pub.mercyRule === false ? ' &middot; mercy rule off' : '';
   return (
     `<div class="dealer-line"><span class="chip" style="background:${colorOf(pub.dealer)}"></span>` +
-    `Dealer: <b>${escapeHtml(name)}</b>${mine ? ' &middot; you deal' : ''}</div>`
+    `Dealer: <b>${escapeHtml(name)}</b>${mine ? ' &middot; you deal' : ''}${house}</div>`
   );
 }
 
@@ -816,6 +824,9 @@ function helpHtml() {
     `<li>At a six-player table the host also picks the teams before the match starts: ` +
     `<b>3 v 3</b> (two teams of three) or <b>three teams of 2</b>. The other phones wait for the host ` +
     `to pick, and the match starts as soon as they do.</li>` +
+    `<li>The host phone has <b>House rules</b> settings, changed between games only. The ` +
+    `<b>mercy rule</b> can be turned off for the original rules: throw-ins still skip the hand, but ` +
+    `nobody is counted out. It is on by default, and every phone and the TV show when it is off.</li>` +
     `<li>Tap a colour and you sit at that colour. A colour is a seat, so your pick never moves anyone ` +
     `else's marbles.</li>` +
     `<li><b>Swap</b> hands your colour to the player who asked for it, then you pick again &mdash; or ` +
@@ -877,7 +888,8 @@ function helpHtml() {
     `<li>A throw-in counts only when you play no card at all in that hand. Throw in on two hands ` +
     `in a row and you are out of the game on the next hand (mercy rule), whatever your cards are. ` +
     `Playing a card clears your count to zero, and a throw-in after you have played a card in the ` +
-    `same hand does not count.</li>` +
+    `same hand does not count. With the mercy rule turned off in House rules, throw-ins never ` +
+    `count and nobody is out by mercy.</li>` +
     `<li>Your marbles leave the board when you are out. Your team plays on without you: bring ` +
     `your own four marbles home to win. The deal passes on if you held the deck.</li>` +
     `</ul>` +
@@ -1137,6 +1149,7 @@ function renderLobby() {
     }).join('') +
     '</div>';
 
+  const mercyOn = !lobby.houseRules || lobby.houseRules.mercy !== false;
   const teamPicked = lobby.teamSetup === '3v3' || lobby.teamSetup === '3x2';
   const teamButton = (setup, title, sub) =>
     `<button class="lobby-opt ${lobby.teamSetup === setup ? 'on' : ''}" data-act="teams" data-setup="${setup}">` +
@@ -1153,18 +1166,36 @@ function renderLobby() {
           ? ''
           : `<div class="lobby-foot">Pick the teams and the match starts once everyone is ready.</div>`)
       : '';
+  // House rules: one heading for this and any switches added later. Only the
+  // host phone gets the switch; every phone shows the current value in the
+  // lobby header above.
+  const houseRules =
+    `<div class="section-title">House rules</div>` +
+    (you.isMaster
+      ? `<div class="lobby-options">` +
+        `<button class="lobby-opt ${mercyOn ? 'on' : ''}" data-act="mercy" data-on="${mercyOn ? 'false' : 'true'}">` +
+        `<span class="t">Mercy rule: ${mercyOn ? 'ON' : 'OFF'}</span>` +
+        `<span class="s">${
+          mercyOn
+            ? 'Two throw-in hands in a row and a player is out on the next hand'
+            : 'Original rules: throw-ins skip the hand, nobody is out by mercy'
+        }</span></button></div>` +
+        `<div class="lobby-foot">House rules can only be changed between games.</div>`
+      : `<div class="lobby-foot">Mercy rule: ${mercyOn ? 'ON' : 'OFF'} &middot; set by the host</div>`);
   const setup = you.isMaster
     ? `<div class="section-title">Board size</div><div class="lobby-options">` +
       modeButton('auto', 'Auto-Detect Board', '4-player board for 1-4 players &middot; 6-player for 5+') +
       modeButton('four', '4-Player Board', 'Always 4 players &middot; extra players wait for the next match') +
       modeButton('six', '6-Player Board', 'Always 6 players, empty seats filled by bots') +
       `</div>` +
-      teamPicker
-    : board === 6 && !teamPicked
-      ? `<div class="waiting"><b>Waiting for the host to pick teams</b></div>`
-      : board === 6
-        ? `<div class="waiting"><b>Teams are set.</b><br>Tap Ready and the match starts once everyone is ready.</div>`
-        : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`;
+      teamPicker +
+      houseRules
+    : (board === 6 && !teamPicked
+        ? `<div class="waiting"><b>Waiting for the host to pick teams</b></div>`
+        : board === 6
+          ? `<div class="waiting"><b>Teams are set.</b><br>Tap Ready and the match starts once everyone is ready.</div>`
+          : `<div class="waiting"><b>${escapeHtml(masterName())}</b> is choosing the board.<br>You can get ready meanwhile.</div>`) +
+      houseRules;
 
   const rows = humans
     .map(
@@ -1186,6 +1217,7 @@ function renderLobby() {
     `<span>${humans.length} player${humans.length === 1 ? '' : 's'}` +
     (bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : '') +
     ` &middot; ${lobby.mode === 'six' ? 'set to 6' : lobby.mode === 'four' ? 'set to 4' : 'auto'}</span>` +
+    `<span>House rules &middot; Mercy rule: ${mercyOn ? 'ON' : 'OFF'}</span>` +
     seriesLine() +
     `</div>` +
     statsHtml() +
@@ -1229,6 +1261,8 @@ function renderOver() {
   const won = you && team !== null && you.team === team;
   const place = placementOf(you.seat);
   const rematch = you.rematch || {};
+  const mercyOn = !pub.houseRules || pub.houseRules.mercy !== false;
+  const houseLine = `<div class="over-place">House rules &middot; Mercy rule: ${mercyOn ? 'ON' : 'OFF'}</div>`;
   const rows = pub.players
     .slice()
     .sort((a, b) => (a.team === team ? 0 : 1) - (b.team === team ? 0 : 1) || a.seat - b.seat)
@@ -1252,6 +1286,14 @@ function renderOver() {
     seriesLine() +
     statsHtml() +
     `<div class="section-title">Match stats</div><div class="teams">${rows}</div>` +
+    houseLine +
+    // The host can change the house rules between games, here or in the lobby.
+    (you.isMaster
+      ? `<button class="review-btn" data-act="mercy" data-on="${mercyOn ? 'false' : 'true'}">` +
+        `HOUSE RULES &middot; MERCY RULE: ${mercyOn ? 'ON' : 'OFF'} &middot; TAP TO TURN ${
+          mercyOn ? 'OFF' : 'ON'
+        } FOR THE NEXT MATCH</button>`
+      : '') +
     // The master owns the TV's result card: they can lift it to put the finished
     // board back up for a look, and bring the result back afterwards.
     (you.isMaster
@@ -1302,7 +1344,10 @@ function render() {
     return;
   }
   if (you.needAssistChoice) {
-    root.innerHTML = topbar('Home', false) + assistHtml();
+    root.innerHTML =
+      topbar('Home', false) +
+      (pub.mercyRule === false ? `<div class="dealer-line">House rules &middot; mercy rule off</div>` : '') +
+      assistHtml();
     return;
   }
   if (!you.isTurn) {
@@ -1415,6 +1460,22 @@ root.addEventListener('click', (event) => {
     you.ready = true;
     render();
     send({ t: 'teams', setup });
+    return;
+  }
+
+  // House rules: the host turns the mercy rule on or off between games, in the
+  // lobby or on the result card. The screen refuses changes during a match.
+  if (act === 'mercy') {
+    const next = target.getAttribute('data-on') !== 'false';
+    if (lobby) {
+      lobby.houseRules = { ...(lobby.houseRules || {}), mercy: next };
+      render();
+      send({ t: 'mercy', on: next });
+    } else if (pub && pub.phase === 'over' && you && you.isMaster) {
+      pub.houseRules = { ...(pub.houseRules || {}), mercy: next };
+      render();
+      send({ t: 'mercy', on: next });
+    }
     return;
   }
 

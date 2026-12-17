@@ -29,10 +29,10 @@ function rng(seed) {
   };
 }
 
-function playGame(count, seed, teamSetup) {
+function playGame(count, seed, teamSetup, mercyRule = true) {
   const rand = rng(seed);
   const names = Array.from({ length: count }, (_, i) => `P${i + 1}`);
-  const game = createGame(count, names, { teamSetup });
+  const game = createGame(count, names, { teamSetup, mercyRule });
   const stats = { turns: 0, tosses: 0, hands: 0, exits: 0, captures: 0, swaps: 0, splits: 0 };
   // The chosen team setup has to shape the seats exactly as requested.
   if (count === 6) {
@@ -122,6 +122,18 @@ function playGame(count, seed, teamSetup) {
   }
 
   if (game.phase !== 'over') throw new Error(`game ${count}p seed ${seed} did not finish`);
+  // With the mercy rule off (house rules), nobody is ever marked out and no
+  // throw-in is ever counted.
+  if (mercyRule === false) {
+    if (game.players.some((p) => p.out)) {
+      throw new Error(`game ${count}p seed ${seed} marked a player out with the mercy rule off`);
+    }
+    if (game.players.some((p) => p.throwStreak !== 0)) {
+      throw new Error(`game ${count}p seed ${seed} kept a throw-in count with the mercy rule off`);
+    }
+  } else if (game.mercyRule !== true) {
+    throw new Error(`game ${count}p seed ${seed} did not carry the mercy rule setting`);
+  }
 
   // A winner may carry a partner who left by the mercy rule. A team is done
   // once every seat on it is finished or out. The game ends when a team is done,
@@ -164,6 +176,7 @@ for (let seed = 1; seed <= 12; seed += 1) {
   runs.push({ count: 4, seed, ...playGame(4, seed) });
   runs.push({ count: 6, teamSetup: '3v3', seed, ...playGame(6, seed * 7 + 3, '3v3') });
   runs.push({ count: 6, teamSetup: '3x2', seed, ...playGame(6, seed * 7 + 3, '3x2') });
+  if (seed <= 4) runs.push({ count: 4, mercyRule: false, seed, ...playGame(4, seed + 100, undefined, false) });
 }
 
 const totalTurns = runs.reduce((sum, r) => sum + r.stats.turns, 0);
@@ -693,4 +706,80 @@ if (allOut.phase !== 'over' || allOut.winnerTeam !== 0) {
   throw new Error(`an all-out table did not end: phase ${allOut.phase}, team ${allOut.winnerTeam}`);
 }
 console.log('team setups   : 3v3 and three teams of two, walkovers and the all-out fallback passed');
+
+// House rules: the mercy rule can be turned off. Throw-ins still skip the hand
+// and play moves on, but nothing is counted and nobody is ever marked out.
+const noMercy = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0, mercyRule: false });
+if (noMercy.mercyRule !== false) throw new Error('the mercy rule was not turned off');
+finishDealing(noMercy);
+const nm = noMercy.players[1];
+for (const m of nm.marbles) {
+  m.zone = 'base';
+  m.p = -1;
+}
+for (let hand = 1; hand <= 3; hand += 1) {
+  if (hand > 1) {
+    dealHand(noMercy);
+    finishDealing(noMercy);
+    for (const m of nm.marbles) {
+      m.zone = 'base';
+      m.p = -1;
+    }
+  }
+  noMercy.turnSeat = 1;
+  noMercy.hands[1] = [{ id: `NM${hand}`, rank: 'Q', suit: 'S' }];
+  const tossed = tossHand(noMercy, 1);
+  if (!tossed.ok) throw new Error(`mercy-off throw-in ${hand} was rejected: ${tossed.error}`);
+  if (nm.throwStreak !== 0) throw new Error(`mercy-off counted a throw-in: ${nm.throwStreak}`);
+  if (nm.out) throw new Error('mercy-off marked a player out');
+  if (noMercy.turnSeat === 1) throw new Error('mercy-off throw-in did not move the turn on');
+}
+if (!noMercy.log.some((e) => /no legal play - throw in\.$/.test(e.text))) {
+  throw new Error('mercy-off throw-in is not logged plainly');
+}
+if (noMercy.log.some((e) => /throw in \d of|is out on the next hand|out - mercy rule/.test(e.text))) {
+  throw new Error('mercy-off logged a mercy count or an out');
+}
+dealHand(noMercy);
+finishDealing(noMercy);
+if (nm.out || noMercy.hands[1].length === 0) {
+  throw new Error('mercy-off skipped the next hand for the throwing seat');
+}
+// Even a table full of would-be mercy exits is never marked out when it is off.
+for (const player of noMercy.players) player.throwStreak = 2;
+const beforeHand = noMercy.handNumber;
+dealHand(noMercy);
+finishDealing(noMercy);
+if (noMercy.players.some((p) => p.out) || noMercy.phase !== 'playing') {
+  throw new Error('mercy-off applied a mercy exit');
+}
+if (noMercy.handNumber !== beforeHand + 1) throw new Error('mercy-off did not deal the next hand');
+if (!noMercy.log.some((e) => e.text === 'House rules: mercy rule is off.')) {
+  throw new Error('the mercy-off house rule is not in the game log');
+}
+
+// The game still ends the same way with the mercy rule off: the first team
+// with every marble home wins.
+const noMercyWin = createGame(4, ['A', 'B', 'C', 'D'], { dealer: 0, mercyRule: false });
+finishDealing(noMercyWin);
+const NW = noMercyWin.trackLength;
+for (const s of [0, 2]) {
+  const player = noMercyWin.players[s];
+  player.marbles[0].zone = 'home';
+  player.marbles[0].p = NW + 1;
+  player.marbles[1].zone = 'home';
+  player.marbles[1].p = NW + 2;
+  player.marbles[2].zone = 'done';
+  player.marbles[2].p = NW + 3;
+  player.marbles[3].zone = 'track';
+  player.marbles[3].p = NW - 1;
+  noMercyWin.turnSeat = s;
+  noMercyWin.hands[s] = [{ id: `NW${s}`, rank: 'A', suit: 'H' }];
+  const res = playOption(noMercyWin, s, 0, `step:s${s}m3:1`);
+  if (!res.ok) throw new Error(`mercy-off winning move was rejected: ${res.error}`);
+}
+if (noMercyWin.phase !== 'over' || noMercyWin.winnerTeam !== 0) {
+  throw new Error(`mercy-off game did not end with the finishing team: phase ${noMercyWin.phase}, team ${noMercyWin.winnerTeam}`);
+}
+console.log('house rules   : mercy rule off keeps throw-ins uncounted, no outs, and normal wins');
 console.log('OK engine simulation passed');

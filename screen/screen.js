@@ -124,6 +124,9 @@ let lobbyMode = 'auto'; // 'auto' | 'six'
 // Six-player tables: the master picks '3v3' (two teams of three) or '3x2'
 // (three teams of two) before the match starts. Null until they pick.
 let lobbyTeamSetup = null;
+// House rules. The master can turn the mercy rule off for the original rules.
+// It is set between games only (lobby or result card) and is fixed for a match.
+let lobbyMercy = true;
 // The master is the phone AirConsole names as its master controller, never the
 // first phone to arrive. It is read back from the SDK and refreshed when the
 // SDK reports a change, on connects and disconnects, and on the 2 s sweep.
@@ -181,7 +184,7 @@ let visual = {};
 let tweens = [];
 // Bumped by hand whenever the screen changes: the boot line on the panel proves
 // which build the TV is actually running.
-const BUILD = '2026-12-17 teams';
+const BUILD = '2026-12-17 house rules';
 // Capture blasts: the hole that was hit, the attacker's colour and the sparks
 // thrown out of it. Timed against the move animation so the hit lands on cue.
 let blasts = [];
@@ -1719,6 +1722,16 @@ function teamsReady() {
   return lobbyBoardSize() !== 6 || teamsPicked();
 }
 
+// House rules: the mercy rule can be turned off for the original rules. It is
+// only ever changed between games, so an active match keeps its own setting.
+function setLobbyMercy(on) {
+  const next = Boolean(on);
+  if (next === lobbyMercy) return false;
+  lobbyMercy = next;
+  logConn(`house rules: mercy rule ${next ? 'on' : 'off'}`);
+  return true;
+}
+
 // Ready means every phone with a colour is set to go. A phone that swapped its
 // colour away holds the table only while it still has a seat it can take; one
 // that is only waiting for the next match must not.
@@ -1748,6 +1761,8 @@ function lobbyPayload() {
     mode: lobbyMode,
     boardSize: size,
     teamSetup: size === 6 ? lobbyTeamSetup : null,
+    // House rules are visible to every phone, not only the master's.
+    houseRules: { mercy: lobbyMercy },
     bots: Math.max(0, size - live.length),
     audio: audioPayload(),
     humans: live.map((rec) => ({
@@ -1812,7 +1827,7 @@ function startMatch(live, count, teamSetup = null) {
   prevHome = {};
   // A new game always moves the deal on by one from the last dealer, so the same
   // seat does not open two games in a row at this table.
-  const opts = { teamSetup: setup };
+  const opts = { teamSetup: setup, mercyRule: lobbyMercy };
   if (lastDealerSeat !== null) opts.dealer = nextDealerSeat({ count, dealer: lastDealerSeat });
   game = createGame(count, seats.map((s) => s.name), opts);
   lastDealerSeat = game.dealer;
@@ -2345,6 +2360,7 @@ function sendStateTo(deviceId) {
   // button: the result card, or the finished board the master sent it back to.
   const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
   pub.review = reviewBoard;
+  pub.houseRules = { mercy: lobbyMercy };
   airconsole.message(deviceId, { t: 'state', pub, you });
 }
 
@@ -2385,6 +2401,9 @@ function sendAll() {
   if (game && airconsole) {
     const pub = publicView(game, { turnLeftMs: turnLeftFor(clockNow) });
     pub.review = reviewBoard;
+    // The house rules the host has set for the next match, shown on every
+    // phone; pub.mercyRule is the rule in force for the match on the table.
+    pub.houseRules = { mercy: lobbyMercy };
     const over = game.phase === 'over';
     const phones = over ? rematchPhones() : [];
     for (const rec of seats.filter(Boolean)) {
@@ -2492,6 +2511,15 @@ function handleMessage(deviceId, data) {
   if (data.t === 'track') {
     if (!isMasterDevice(rec.deviceId)) return;
     if (setMusicVibe(data.track)) sendAll();
+    return;
+  }
+
+  // House rules belong to the master and may only change between games: in the
+  // lobby or on the result card, never in the middle of a hand or match.
+  if (data.t === 'mercy') {
+    if (!isMasterDevice(rec.deviceId)) return;
+    if (game && game.phase !== 'over') return;
+    if (setLobbyMercy(data.on !== false)) sendAll();
     return;
   }
 
@@ -3741,6 +3769,15 @@ function drawLobby(now) {
     bottom + 104
   );
 
+  // The house rules are stated on the TV too, so nobody is surprised when the
+  // mercy rule is off.
+  let noteY = bottom + 130;
+  if (!lobbyMercy) {
+    ctx.fillStyle = 'rgba(255,210,87,0.9)';
+    ctx.fillText('House rules \u00b7 Mercy rule: off', 500, noteY);
+    noteY += 26;
+  }
+
   // A phone with no colour left to take is not in this match: say so on the TV
   // as well as on the phone, so the table knows why it is waiting.
   const waiting = liveSeats().length - live.length;
@@ -3749,7 +3786,7 @@ function drawLobby(now) {
     ctx.fillText(
       `${waiting} player${waiting === 1 ? '' : 's'} waiting for the next match`,
       500,
-      bottom + 130
+      noteY
     );
   }
 
@@ -3835,6 +3872,7 @@ function updatePanel() {
                     : 'waiting for the master to pick'
               }`
             : '') +
+          `<br>House rules: mercy rule ${lobbyMercy ? 'on' : 'off'}` +
           (master === null
             ? masterRecord()
               ? `<br>Master: <b>${escapeHtml(masterRecord().name)}</b> (no colour yet)`
@@ -3882,7 +3920,8 @@ function updatePanel() {
     `Turn: <b style="color:${colorOf(game.turnSeat)}">${escapeHtml(turn.name)}</b><br>` +
     `Deck left: ${game.deck.length}` +
     (finishedSeats.length ? `<br>Home: ${escapeHtml(finishedSeats.join(', '))}` : '') +
-    (outSeats.length ? `<br>Out - mercy rule: ${escapeHtml(outSeats.join(', '))}` : '');
+    (outSeats.length ? `<br>Out - mercy rule: ${escapeHtml(outSeats.join(', '))}` : '') +
+    (game.mercyRule ? '' : '<br><b>Mercy rule: off</b> (house rules)');
 
   panelPlayers.innerHTML = game.players
     .map((player) => {

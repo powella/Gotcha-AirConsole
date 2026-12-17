@@ -1225,6 +1225,31 @@
           compact.join(' | ')
         );
 
+        // House rules between games: the master can turn the mercy rule off on
+        // the result card, every phone is told, and a non-master cannot change it.
+        w.__fire.message(32, { t: 'mercy', on: false });
+        await sleep(250);
+        const strayMercy = lastState(w, 32);
+        const strayChanged = strayMercy && strayMercy.data.pub.houseRules && strayMercy.data.pub.houseRules.mercy === false;
+        w.__fire.message(31, { t: 'mercy', on: false });
+        const mercyOff = await waitFor(() => {
+          const a = lastState(w, 31);
+          const b = lastState(w, 32);
+          return a && b && a.data.pub.houseRules.mercy === false && b.data.pub.houseRules.mercy === false
+            ? true
+            : null;
+        }, 2000);
+        log(
+          'between games the master can turn the mercy rule off and every phone is told',
+          !strayChanged && Boolean(mercyOff),
+          'non-master refused: ' + !strayChanged + ', master off sent to all phones: ' + Boolean(mercyOff)
+        );
+        w.__fire.message(31, { t: 'mercy', on: true });
+        await waitFor(() => {
+          const s = lastState(w, 32);
+          return s && s.data.pub.houseRules.mercy === true ? true : null;
+        }, 2000);
+
         // The master's phone owns the result card: it can put the finished board
         // back on the TV, and a phone that is not the master cannot.
         w.__fire.message(32, { t: 'review', on: true });
@@ -1732,6 +1757,42 @@
           noCountText ? noCountText.replace(/\s+/g, ' ').trim() : 'no throw-in message on the turn screen'
         );
 
+        // Mercy rule off: the turn screen says so and the throw-in has no count.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, turnSeat: 0, lastPlay: null, mercyRule: false },
+          you: {
+            ...assistState.you,
+            needAssistChoice: false,
+            finished: false,
+            isTurn: true,
+            controlSeat: 0,
+            controlName: null,
+            throwStreak: 0,
+            playedThisHand: false,
+            out: false,
+            hand: [{ id: 'QH', rank: 'Q', suit: 'H' }],
+            cards: [{ idx: 0, card: { id: 'QH', rank: 'Q', suit: 'H' }, options: [] }],
+            canToss: true,
+          },
+        });
+        const mercyOffTurn = await waitFor(() => {
+          const note = w.document.querySelector('.dealer-line');
+          const box = w.document.querySelector('.no-moves');
+          return note && /mercy rule off/i.test(note.textContent) && box && /mercy rule is off/i.test(box.textContent)
+            ? { note: note.textContent, box: box.textContent }
+            : null;
+        }, 1500);
+        log(
+          'a phone playing with the mercy rule off says so and counts no throw-in',
+          Boolean(mercyOffTurn) &&
+            !/of 2/.test(mercyOffTurn.box) &&
+            !w.document.querySelector('[data-act="mercy"]'),
+          mercyOffTurn
+            ? mercyOffTurn.note.replace(/\s+/g, ' ').trim() + ' | ' + mercyOffTurn.box.replace(/\s+/g, ' ').trim()
+            : 'no mercy-off note on the turn screen'
+        );
+
         // Out by the mercy rule: the phone says so plainly and offers nothing.
         w.__fire.message(0, {
           t: 'state',
@@ -1809,6 +1870,42 @@
             overRows.length === 4 &&
             overRows[0].innerText.replace(/\s+/g, '').indexOf('Alice4HOME3GOTCHAS') >= 0,
           (overText || '').slice(0, 110)
+        );
+
+        // House rules on the result card: the host can switch the mercy rule for
+        // the next match; a non-host only sees the current setting.
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers, houseRules: { mercy: false } },
+          you: { ...assistState.you, needAssistChoice: false, isMaster: true, rematch: { votes: 0, total: 4, voted: false } },
+        });
+        const overMercy = await waitFor(() => w.document.querySelector('[data-act="mercy"]'), 1500);
+        w.__fire.clear();
+        if (overMercy) overMercy.click();
+        const overMercySent = await waitFor(() => sentOf('mercy').slice(-1)[0], 1000);
+        log(
+          'the host phone switches the mercy rule on the result card for the next match',
+          Boolean(overMercy) &&
+            /MERCY RULE: OFF/.test(overMercy.textContent) &&
+            Boolean(overMercySent) &&
+            overMercySent.data.on === true,
+          (overMercy ? overMercy.textContent.trim().replace(/\s+/g, ' ') : 'no house rules button') +
+            ' — sent ' +
+            JSON.stringify(overMercySent ? overMercySent.data : null)
+        );
+        w.__fire.message(0, {
+          t: 'state',
+          pub: { ...assistState.pub, phase: 'over', winnerTeam: 0, players: overPlayers, houseRules: { mercy: false } },
+          you: { ...assistState.you, needAssistChoice: false, isMaster: false, rematch: { votes: 0, total: 4, voted: false } },
+        });
+        const overNonHost = await waitFor(
+          () => (/Mercy rule: OFF/.test(w.document.body.innerText) ? true : null),
+          1500
+        );
+        log(
+          'a non-host phone sees the mercy rule setting on the result card but gets no switch',
+          Boolean(overNonHost) && !w.document.querySelector('[data-act="mercy"]'),
+          'copy: ' + body().slice(0, 130)
         );
 
         // Every phone decides what comes next, not just the master: a rematch
@@ -1949,6 +2046,7 @@
             mode: 'auto',
             boardSize: 6,
             teamSetup: null,
+            houseRules: { mercy: true },
             bots: 0,
             humans: [
               { seat: 0, name: 'Alice', ready: false, master: true },
@@ -2013,6 +2111,49 @@
             (w.document.querySelector('.waiting')
               ? w.document.querySelector('.waiting').innerText.trim()
               : 'none')
+        );
+
+        // House rules on the phone: the host gets the Mercy rule switch under a
+        // House rules heading, a non-host only sees the current setting.
+        w.__fire.message(0, lobbySix());
+        const mercyBtn = await waitFor(() => w.document.querySelector('[data-act="mercy"]'), 1500);
+        const lobbyText = w.document.body.innerText.replace(/\s+/g, ' ');
+        w.__fire.clear();
+        if (mercyBtn) mercyBtn.click();
+        const mercySent = await waitFor(() => sentOf('mercy').slice(-1)[0], 1000);
+        log(
+          'the host phone has a House rules mercy switch and sends the choice',
+          Boolean(mercyBtn) &&
+            /House rules/.test(lobbyText) &&
+            /Mercy rule: ON/.test(lobbyText) &&
+            Boolean(mercySent) &&
+            mercySent.data.on === false,
+          (mercyBtn ? mercyBtn.textContent.trim().replace(/\s+/g, ' ') : 'no mercy switch') +
+            ' — sent ' +
+            JSON.stringify(mercySent ? mercySent.data : null)
+        );
+        w.__fire.message(
+          0,
+          lobbySix({
+            you: {
+              seat: 1,
+              name: 'Bob',
+              isMaster: false,
+              ready: false,
+              series: { wins: 0, losses: 0, games: 0, target: 3, complete: false },
+            },
+          })
+        );
+        const nonHostMercy = await waitFor(
+          () => (/Mercy rule: ON/.test(w.document.body.innerText) ? true : null),
+          1500
+        );
+        log(
+          'a non-host phone sees the mercy rule setting but gets no switch',
+          Boolean(nonHostMercy) &&
+            !w.document.querySelector('[data-act="mercy"]') &&
+            /House rules/.test(w.document.body.innerText),
+          'copy: ' + w.document.body.innerText.replace(/\s+/g, ' ').slice(0, 160)
         );
 
         // A phone with no seat: it either has a colour to pick or it is told the
@@ -2960,6 +3101,78 @@
           'carried: phase ' + carry.phase + ', team ' + ((carry.winnerTeam || 0) + 1) +
             '; walkover: phase ' + walk.phase + ', team ' + ((walk.winnerTeam || 0) + 1)
         );
+
+        // House rules - mercy rule off: throw-ins still skip the hand and play
+        // moves on, but nothing is counted and nobody is marked out.
+        const off = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0, mercyRule: false });
+        engine.finishDealing(off);
+        const offPlayer = off.players[1];
+        let offOk = off.mercyRule === false;
+        for (let hand = 1; hand <= 3 && offOk; hand += 1) {
+          if (hand > 1) {
+            engine.dealHand(off);
+            engine.finishDealing(off);
+          }
+          for (const m of offPlayer.marbles) {
+            m.zone = 'base';
+            m.p = -1;
+          }
+          off.turnSeat = 1;
+          off.hands[1] = [{ id: 'OQ' + hand, rank: 'Q', suit: 'S' }];
+          const tossed = engine.tossHand(off, 1);
+          offOk =
+            offOk &&
+            tossed.ok &&
+            offPlayer.throwStreak === 0 &&
+            !offPlayer.out &&
+            off.turnSeat !== 1;
+        }
+        engine.dealHand(off);
+        engine.finishDealing(off);
+        const offNextHand = off.hands[1].length;
+        const offKeptPlaying =
+          offOk &&
+          !offPlayer.out &&
+          offNextHand > 0 &&
+          !off.log.some((e) => /throw in \d of|is out on the next hand|out - mercy rule/.test(e.text)) &&
+          off.log.some((e) => e.text === 'House rules: mercy rule is off.');
+        for (const player of off.players) player.throwStreak = 2;
+        engine.dealHand(off);
+        engine.finishDealing(off);
+        log(
+          'with the mercy rule off a throw-in never counts and never marks a player out',
+          offKeptPlaying &&
+            off.phase === 'playing' &&
+            off.players.every((p) => !p.out) &&
+            engine.publicView(off).mercyRule === false,
+          'throws ok: ' + offOk + ', next hand cards: ' + offNextHand + ', out: ' +
+            off.players.filter((p) => p.out).length + ', phase ' + off.phase +
+            ', mercyRule ' + engine.publicView(off).mercyRule
+        );
+
+        // The game still ends the same way with the mercy rule off.
+        const offWin = engine.createGame(4, ['Ada', 'Ben', 'Cy', 'Dee'], { dealer: 0, mercyRule: false });
+        engine.finishDealing(offWin);
+        const OT = offWin.trackLength;
+        for (const s of [0, 2]) {
+          const player = offWin.players[s];
+          player.marbles[0].zone = 'home';
+          player.marbles[0].p = OT + 1;
+          player.marbles[1].zone = 'home';
+          player.marbles[1].p = OT + 2;
+          player.marbles[2].zone = 'done';
+          player.marbles[2].p = OT + 3;
+          player.marbles[3].zone = 'track';
+          player.marbles[3].p = OT - 1;
+          offWin.turnSeat = s;
+          offWin.hands[s] = [{ id: 'OW' + s, rank: 'A', suit: 'H' }];
+          engine.playOption(offWin, s, 0, `step:s${s}m3:1`);
+        }
+        log(
+          'with the mercy rule off the game still ends with the first team home',
+          offWin.phase === 'over' && offWin.winnerTeam === 0,
+          'phase ' + offWin.phase + ', winner team ' + ((offWin.winnerTeam || 0) + 1)
+        );
       }
 
       // Six-player teams: the host picks 3 v 3 or three teams of two, the
@@ -3098,6 +3311,138 @@
         );
       }
 
+      // House rules: mercy rule ON by default, turned off by the master between
+      // games, shown on every phone and the TV, and locked during a hand.
+      async function houseRulesTests() {
+        heading('House rules: mercy rule switch (screen.html)');
+        const tv = document.getElementById('tv');
+        const latestLobby = (win) => {
+          const all = win.__fire.messages();
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            if (all[i].data && all[i].data.t === 'lobby') return all[i].data.lobby;
+          }
+          return null;
+        };
+        const lobbyFor = (win, id) => {
+          const all = win.__fire.messages();
+          for (let i = all.length - 1; i >= 0; i -= 1) {
+            const m = all[i];
+            if (m.data && m.data.t === 'lobby' && m.deviceId === id) return m.data;
+          }
+          return null;
+        };
+
+        // 1. Mercy rule on by default, then switched off in the lobby.
+        await mount(tv, 'screen.html');
+        const w = tv.contentWindow;
+        const ids = [61, 62, 63, 64];
+        w.__nicknames = { 61: 'Ali', 62: 'Bo', 63: 'Cal', 64: 'Di' };
+        for (const id of ids) w.__fire.connect(id);
+        const lobbyOn = await waitFor(() => {
+          const l = latestLobby(w);
+          return l && l.boardSize === 4 && l.humans.length === 4 ? l : null;
+        }, 3000);
+        const hostLobbyOn = lobbyFor(w, 61);
+        const guestLobbyOn = lobbyFor(w, 62);
+        log(
+          'the mercy rule is on by default and every phone sees the setting',
+          Boolean(lobbyOn) &&
+            lobbyOn.houseRules &&
+            lobbyOn.houseRules.mercy === true &&
+            Boolean(hostLobbyOn) &&
+            hostLobbyOn.lobby.houseRules.mercy === true &&
+            Boolean(guestLobbyOn) &&
+            guestLobbyOn.lobby.houseRules.mercy === true,
+          lobbyOn ? 'houseRules ' + JSON.stringify(lobbyOn.houseRules) : 'no lobby'
+        );
+
+        w.__fire.message(62, { t: 'mercy', on: false });
+        await sleep(300);
+        const stillOn = latestLobby(w);
+        log(
+          'a phone that is not the master cannot change the house rules',
+          Boolean(stillOn) && stillOn.houseRules.mercy === true,
+          'mercy after a non-master message: ' + (stillOn ? stillOn.houseRules.mercy : '?')
+        );
+
+        w.__fire.message(61, { t: 'mercy', on: false });
+        const lobbyOff = await waitFor(() => {
+          const l = latestLobby(w);
+          const a = lobbyFor(w, 61);
+          const b = lobbyFor(w, 62);
+          return l && l.houseRules.mercy === false && a && a.lobby.houseRules.mercy === false && b && b.lobby.houseRules.mercy === false
+            ? l
+            : null;
+        }, 2000);
+        const tvStatusOff = w.document.getElementById('status').innerText.replace(/\s+/g, ' ');
+        log(
+          'the master turns the mercy rule off and every phone and the TV show it',
+          Boolean(lobbyOff) && /mercy rule off/i.test(tvStatusOff),
+          'status: ' + tvStatusOff
+        );
+
+        for (const id of ids) w.__fire.message(id, { t: 'ready', ready: true });
+        const offMatch = await waitFor(() => {
+          const s = lastState(w);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.count === 4 ? s : null;
+        }, 3000);
+        const tvStatusPlay = w.document.getElementById('status').innerText.replace(/\s+/g, ' ');
+        const tvLogPlay = w.document.getElementById('log').innerText;
+        const offStateHost = lastState(w, 61);
+        const offStateGuest = lastState(w, 62);
+        log(
+          'a match started with the mercy rule off shows it on the TV and every phone',
+          Boolean(offMatch) &&
+            offMatch.data.pub.mercyRule === false &&
+            offMatch.data.pub.houseRules.mercy === false &&
+            Boolean(offStateHost) &&
+            offStateHost.data.pub.mercyRule === false &&
+            Boolean(offStateGuest) &&
+            offStateGuest.data.pub.mercyRule === false &&
+            /Mercy rule: off/i.test(tvStatusPlay) &&
+            /mercy rule is off/i.test(tvLogPlay),
+          'pub.mercyRule ' + (offMatch ? offMatch.data.pub.mercyRule : '?') +
+            ', status: ' + tvStatusPlay.slice(0, 140) +
+            ', log has house rule: ' + /mercy rule is off/i.test(tvLogPlay)
+        );
+
+        w.__fire.message(61, { t: 'mercy', on: true });
+        await sleep(350);
+        const mid = lastState(w);
+        log(
+          'the mercy rule cannot be changed in the middle of a hand',
+          Boolean(mid) && mid.data.pub.mercyRule === false && mid.data.pub.houseRules.mercy === false,
+          'after a mid-hand change: pub.mercyRule ' + (mid ? mid.data.pub.mercyRule : '?') +
+            ', houseRules ' + (mid ? JSON.stringify(mid.data.pub.houseRules) : '?')
+        );
+
+        // 2. A fresh table with the default setting plays with the mercy rule on.
+        await mount(tv, 'screen.html');
+        const w2 = tv.contentWindow;
+        const ids2 = [71, 72, 73, 74];
+        w2.__nicknames = { 71: 'Ed', 72: 'Flo', 73: 'Gus', 74: 'Hal' };
+        for (const id of ids2) w2.__fire.connect(id);
+        const lobbyDefault = await waitFor(() => {
+          const l = latestLobby(w2);
+          return l && l.boardSize === 4 && l.humans.length === 4 ? l : null;
+        }, 3000);
+        for (const id of ids2) w2.__fire.message(id, { t: 'ready', ready: true });
+        const onMatch = await waitFor(() => {
+          const s = lastState(w2);
+          return s && s.data.pub.phase === 'playing' && s.data.pub.count === 4 ? s : null;
+        }, 3000);
+        log(
+          'a match started with the default setting has the mercy rule on',
+          Boolean(lobbyDefault) &&
+            lobbyDefault.houseRules.mercy === true &&
+            Boolean(onMatch) &&
+            onMatch.data.pub.mercyRule === true &&
+            onMatch.data.pub.houseRules.mercy === true &&
+            !/Mercy rule: off/i.test(w2.document.getElementById('status').innerText),
+          onMatch ? 'pub.mercyRule ' + onMatch.data.pub.mercyRule : 'no match'
+        );
+      }
+
       (async () => {
         try {
           await screenTests();
@@ -3138,6 +3483,11 @@
           await teamSetupTests();
         } catch (e) {
           log('team setup tests ran', false, String(e && e.message ? e.message : e));
+        }
+        try {
+          await houseRulesTests();
+        } catch (e) {
+          log('house rules tests ran', false, String(e && e.message ? e.message : e));
         }
         const failed = report.filter((r) => !r.pass).length;
         heading(failed === 0 ? 'All ' + report.length + ' checks passed.' : failed + ' of ' + report.length + ' checks failed.');
